@@ -8,13 +8,17 @@
  * @module
  */
 
+import type * as lib_limits from "../lib/limits.js";
+
 import type {
   ApiFromModules,
   FilterApi,
   FunctionReference,
 } from "convex/server";
 
-declare const fullApi: ApiFromModules<{}>;
+declare const fullApi: ApiFromModules<{
+  "lib/limits": typeof lib_limits;
+}>;
 
 /**
  * A utility for referencing Convex functions in your app's public API.
