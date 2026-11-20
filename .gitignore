@@ -41,5 +41,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# Keep the local implementation guide out of GitHub.
 /AGENTS.md
+/.agents
+/.claude
+/skills-lock.json

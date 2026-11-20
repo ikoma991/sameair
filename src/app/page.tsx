@@ -1,7 +1,22 @@
+import { AppShell } from "@/components/app-shell";
+import {
+  Card,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+
 export default function Home() {
   return (
-    <main className="flex min-h-screen items-center justify-center p-8">
-      <h1 className="text-3xl font-semibold tracking-tight">SameAir</h1>
-    </main>
+    <AppShell>
+      <Card className="border-dashed">
+        <CardHeader>
+          <CardTitle>Waiting for this network</CardTitle>
+          <CardDescription>
+            Open SameAir on another device connected to this Wi-Fi.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    </AppShell>
   );
 }
