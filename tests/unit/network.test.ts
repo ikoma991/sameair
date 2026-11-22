@@ -6,9 +6,13 @@ vi.mock("server-only", () => ({}));
 
 import {
   clientIpFromHeaders,
+  deriveDevSpaceKey,
   deriveSpace,
   deriveSpaceKey,
+  DEV_NETWORK_HEADER,
+  normalizeDevNetwork,
   normalizeIp,
+  resolveSpace,
   type HeaderSource,
 } from "../../src/lib/server/network";
 import { SPACE_NAME_WORDS } from "../../src/lib/shared/names";
@@ -181,5 +185,132 @@ describe("deriveSpace", () => {
 
   it("is stable across calls", () => {
     expect(deriveSpace("203.0.113.7", SALT)).toEqual(space);
+  });
+});
+
+describe("normalizeDevNetwork", () => {
+  it.each(["laptop", "phone", "e2e-a", "a", "a".repeat(64), "  laptop  "])(
+    "accepts %j",
+    (value) => {
+      expect(normalizeDevNetwork(value)).toBe(value.trim());
+    },
+  );
+
+  it.each(["", "   ", null, undefined])("treats %j as absent", (value) => {
+    expect(normalizeDevNetwork(value)).toBeNull();
+  });
+
+  it.each([
+    "Laptop",
+    "-laptop",
+    "laptop-",
+    "laptop phone",
+    "laptop/../phone",
+    "a".repeat(65),
+  ])("rejects %j", (value) => {
+    expect(normalizeDevNetwork(value)).toBeNull();
+  });
+});
+
+describe("resolveSpace", () => {
+  const production = { salt: SALT, isProduction: true, allowDevNetwork: false };
+
+  it("uses the derived IP space in production", () => {
+    const result = resolveSpace(
+      headers({ "x-real-ip": "203.0.113.9" }),
+      production,
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      source: "ip",
+      space: deriveSpace("203.0.113.9", SALT),
+    });
+  });
+
+  it("reports a missing address in production", () => {
+    expect(resolveSpace(headers({}), production)).toEqual({
+      ok: false,
+      reason: "missing-client-ip",
+    });
+  });
+
+  it("honors the dev override outside production", () => {
+    const result = resolveSpace(headers({ [DEV_NETWORK_HEADER]: "laptop" }), {
+      salt: SALT,
+      isProduction: false,
+      allowDevNetwork: true,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.source).toBe("dev-network");
+    expect(result.ok && result.space.key).toBe(
+      deriveDevSpaceKey("laptop", SALT),
+    );
+  });
+
+  it("gives different dev networks different spaces", () => {
+    const laptop = resolveSpace(headers({ [DEV_NETWORK_HEADER]: "laptop" }), {
+      salt: SALT,
+      isProduction: false,
+      allowDevNetwork: true,
+    });
+    const phone = resolveSpace(headers({ [DEV_NETWORK_HEADER]: "phone" }), {
+      salt: SALT,
+      isProduction: false,
+      allowDevNetwork: true,
+    });
+
+    expect(laptop.ok && phone.ok).toBe(true);
+    expect(laptop.ok && phone.ok && laptop.space.key).not.toBe(
+      phone.ok && laptop.ok && phone.space.key,
+    );
+  });
+
+  it("keeps the dev namespace separate from an identical IPv4 string", () => {
+    const viaIp = deriveSpace("203.0.113.9", SALT);
+    const viaLabel = deriveDevSpaceKey("203.0.113.9", SALT);
+
+    expect(viaLabel).not.toBe(viaIp.key);
+  });
+
+  it("ignores the dev header when the override is disabled", () => {
+    const result = resolveSpace(headers({ [DEV_NETWORK_HEADER]: "laptop" }), {
+      salt: SALT,
+      isProduction: false,
+      allowDevNetwork: false,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      source: "ip",
+      space: deriveSpace("127.0.0.1", SALT),
+    });
+  });
+
+  it("ignores the dev header in production even when asked to allow it", () => {
+    const result = resolveSpace(
+      headers({
+        [DEV_NETWORK_HEADER]: "laptop",
+        "x-real-ip": "203.0.113.9",
+      }),
+      { salt: SALT, isProduction: true, allowDevNetwork: true },
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      source: "ip",
+      space: deriveSpace("203.0.113.9", SALT),
+    });
+  });
+
+  it("rejects a malformed dev header instead of falling back to the IP", () => {
+    expect(
+      resolveSpace(headers({ [DEV_NETWORK_HEADER]: "not a network!" }), {
+        salt: SALT,
+        isProduction: false,
+        allowDevNetwork: true,
+      }),
+    ).toEqual({ ok: false, reason: "invalid-dev-network" });
   });
 });

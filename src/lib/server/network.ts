@@ -26,6 +26,16 @@ export type HeaderSource = { get(name: string): string | null };
 /** Bumped when the derivation changes, so old and new keys never collide. */
 const KEY_VERSION = "v1";
 
+/** Header a development client may send to simulate a different network. */
+export const DEV_NETWORK_HEADER = "x-sameair-dev-network";
+
+/**
+ * Accept only a short, harmless label. It is hashed, never rendered, so the
+ * main goals are bounding length and rejecting anything that looks like it
+ * could be smuggled into a log line or a URL.
+ */
+const DEV_NETWORK_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
+
 /** Every localhost context shares one space during development. */
 const DEV_IP = "127.0.0.1";
 
@@ -243,14 +253,42 @@ export function clientIpFromHeaders(
  * silently reshuffling existing spaces.
  */
 export function deriveSpaceKey(normalizedIp: string, salt: string): string {
+  return hashSpaceKey(normalizedIp, salt);
+}
+
+/**
+ * Derive a key for a simulated network.
+ *
+ * Development-only: the label is hashed under a `dev:` namespace so it can
+ * never collide with a real address (an IPv4 string could otherwise be reused
+ * as a label and silently share a space with production traffic).
+ */
+export function deriveDevSpaceKey(devNetwork: string, salt: string): string {
+  return hashSpaceKey(`dev:${devNetwork}`, salt);
+}
+
+function hashSpaceKey(input: string, salt: string): string {
   if (!salt) {
     throw new Error("NETWORK_SALT must be set to derive a space key");
   }
 
-  const message = `${KEY_VERSION}:${normalizedIp}`;
+  const message = `${KEY_VERSION}:${input}`;
   const digest = hmac(sha256, utf8ToBytes(salt), utf8ToBytes(message));
 
   return bytesToBase64Url(digest);
+}
+
+/** Normalize a dev network label, or `null` if it fails the pattern. */
+export function normalizeDevNetwork(
+  value: string | null | undefined,
+): string | null {
+  const trimmed = value?.trim();
+
+  if (!trimmed) {
+    return null;
+  }
+
+  return DEV_NETWORK_PATTERN.test(trimmed) ? trimmed : null;
 }
 
 export type SpaceIdentity = {
@@ -262,7 +300,65 @@ export type SpaceIdentity = {
 
 /** Key plus display name, so callers cannot derive one without the other. */
 export function deriveSpace(normalizedIp: string, salt: string): SpaceIdentity {
-  const key = deriveSpaceKey(normalizedIp, salt);
+  return spaceFromKey(deriveSpaceKey(normalizedIp, salt));
+}
 
+export type SpaceResolution =
+  | {
+      ok: true;
+      space: SpaceIdentity;
+      source: "ip" | "dev-network";
+    }
+  | { ok: false; reason: "missing-client-ip" | "invalid-dev-network" };
+
+/**
+ * Resolve the request's space from its headers.
+ *
+ * `resolveSpace` is the single place that decides between the real network and
+ * the development override, so the route handler cannot accidentally honor
+ * the override in production: the check is repeated here even if the caller
+ * passes `allowDevNetwork: true`.
+ */
+export function resolveSpace(
+  headers: HeaderSource,
+  options: {
+    salt: string;
+    isProduction: boolean;
+    /** Effective flag: false unless both the env opt-in and non-production. */
+    allowDevNetwork: boolean;
+  },
+): SpaceResolution {
+  const allowDevNetwork = options.allowDevNetwork && !options.isProduction;
+
+  if (allowDevNetwork) {
+    const override = headers.get(DEV_NETWORK_HEADER);
+
+    if (override !== null) {
+      const devNetwork = normalizeDevNetwork(override);
+
+      if (!devNetwork) {
+        return { ok: false, reason: "invalid-dev-network" };
+      }
+
+      return {
+        ok: true,
+        source: "dev-network",
+        space: spaceFromKey(deriveDevSpaceKey(devNetwork, options.salt)),
+      };
+    }
+  }
+
+  const ip = clientIpFromHeaders(headers, {
+    isProduction: options.isProduction,
+  });
+
+  if (!ip) {
+    return { ok: false, reason: "missing-client-ip" };
+  }
+
+  return { ok: true, source: "ip", space: deriveSpace(ip, options.salt) };
+}
+
+function spaceFromKey(key: string): SpaceIdentity {
   return { key, name: deriveSpaceName(key) };
 }
