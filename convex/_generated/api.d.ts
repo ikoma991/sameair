@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as lib_errors from "../lib/errors.js";
 import type * as lib_limits from "../lib/limits.js";
 
 import type {
@@ -17,6 +18,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "lib/errors": typeof lib_errors;
   "lib/limits": typeof lib_limits;
 }>;
 
