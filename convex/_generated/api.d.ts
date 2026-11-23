@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as board from "../board.js";
 import type * as lib_env from "../lib/env.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_limits from "../lib/limits.js";
@@ -22,6 +23,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  board: typeof board;
   "lib/env": typeof lib_env;
   "lib/errors": typeof lib_errors;
   "lib/limits": typeof lib_limits;
