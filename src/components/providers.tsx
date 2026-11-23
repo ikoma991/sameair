@@ -4,6 +4,8 @@ import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { ThemeProvider } from "next-themes";
 import { useState, type ReactNode } from "react";
 
+import { SessionProvider } from "@/hooks/use-session";
+
 function createConvexClient() {
   const url = process.env.NEXT_PUBLIC_CONVEX_URL;
 
@@ -26,7 +28,9 @@ export function Providers({ children }: { children: ReactNode }) {
       enableSystem={false}
       disableTransitionOnChange
     >
-      <ConvexProvider client={client}>{children}</ConvexProvider>
+      <ConvexProvider client={client}>
+        <SessionProvider>{children}</SessionProvider>
+      </ConvexProvider>
     </ThemeProvider>
   );
 }
