@@ -66,6 +66,8 @@ export type SessionContextValue = {
   token: string | null;
   spaceId: Id<"spaces"> | null;
   spaceName: string | null;
+  /** Per-browser device id and per-tab tab id, used by presence. */
+  identity: DeviceIdentity | null;
   /** Last transient failure, if any. `null` once a derivation succeeds. */
   error: SessionError | null;
   /** True after a re-derivation resolved to a different space. */
@@ -198,8 +200,10 @@ const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const join = useMutation(api.session.join);
+  const leave = useMutation(api.presence.leave);
 
   const [state, setState] = useState<SessionState>(INITIAL_STATE);
+  const [identity, setIdentity] = useState<DeviceIdentity | null>(null);
 
   const identityRef = useRef<DeviceIdentity | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -237,6 +241,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       inFlightRef.current = true;
 
       const storage = getSessionStorage();
+      const previousToken = tokenRef.current;
 
       // The stored token is a fallback for a reload while offline; it is never
       // preferred over a fresh derivation.
@@ -324,8 +329,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
 
         const previousSpaceId = spaceIdRef.current;
+        const spaceChanged =
+          previousSpaceId !== null && previousSpaceId !== joined.spaceId;
 
         spaceIdRef.current = joined.spaceId;
+
+        if (spaceChanged && previousToken !== null) {
+          // The device moved networks. Retire this tab's old-space presence
+          // with the old token; whether or not it lands, the cron also sweeps.
+          void leave({
+            token: previousToken,
+            deviceId: identity.deviceId,
+            tabId: identity.tabId,
+          }).catch(() => undefined);
+        }
 
         if (mountedRef.current) {
           setState((prev) => ({
@@ -335,9 +352,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             spaceId: joined.spaceId,
             spaceName: joined.name,
             error: null,
-            networkChanged:
-              prev.networkChanged ||
-              (previousSpaceId !== null && previousSpaceId !== joined.spaceId),
+            networkChanged: prev.networkChanged || spaceChanged,
           }));
         }
       } catch (error) {
@@ -356,16 +371,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         inFlightRef.current = false;
       }
     },
-    [join],
+    [join, leave],
   );
-
-  const [identityReady, setIdentityReady] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
 
-    identityRef.current = createIdentity();
-    setIdentityReady(true);
+    const created = createIdentity();
+
+    identityRef.current = created;
+    setIdentity(created);
 
     return () => {
       mountedRef.current = false;
@@ -373,12 +388,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!identityReady) {
+    if (!identity) {
       return;
     }
 
     void establish(false);
-  }, [identityReady, establish]);
+  }, [identity, establish]);
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -449,13 +464,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       token: state.token,
       spaceId: state.spaceId,
       spaceName: state.spaceName,
+      identity,
       error: state.error,
       networkChanged: state.networkChanged,
       dismissNetworkChanged,
       rederive,
       handleError,
     }),
-    [state, dismissNetworkChanged, rederive, handleError],
+    [state, identity, dismissNetworkChanged, rederive, handleError],
   );
 
   return (

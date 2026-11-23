@@ -12,8 +12,10 @@ import type * as board from "../board.js";
 import type * as lib_env from "../lib/env.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_limits from "../lib/limits.js";
+import type * as lib_liveness from "../lib/liveness.js";
 import type * as lib_space from "../lib/space.js";
 import type * as lib_token from "../lib/token.js";
+import type * as presence from "../presence.js";
 import type * as session from "../session.js";
 
 import type {
@@ -27,8 +29,10 @@ declare const fullApi: ApiFromModules<{
   "lib/env": typeof lib_env;
   "lib/errors": typeof lib_errors;
   "lib/limits": typeof lib_limits;
+  "lib/liveness": typeof lib_liveness;
   "lib/space": typeof lib_space;
   "lib/token": typeof lib_token;
+  presence: typeof presence;
   session: typeof session;
 }>;
 

@@ -1,0 +1,116 @@
+import type { Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
+
+// Relative path on purpose: the Convex bundler does not resolve the `@/`
+// alias, and the shared limits module is runtime-safe.
+import { DEVICE_OFFLINE_MS } from "../../src/lib/shared/limits";
+
+/**
+ * Liveness bookkeeping shared by presence mutations and the cleanup cron.
+ *
+ * Every helper is idempotent and writes only on an actual state change, so
+ * calling it twice costs a read and nothing else.
+ */
+
+/**
+ * Mark a peer offline and drop the files it was the only source for.
+ *
+ * P2P-only items cannot outlive their sender, so they are deleted with the
+ * peer. Cloud items that also advertised a P2P fast path keep their B2 copy
+ * and simply lose the fast path; `files.downloadInfo` checks the peer flag.
+ */
+export async function markPeerOffline(
+  ctx: MutationCtx,
+  spaceId: Id<"spaces">,
+  peerId: string,
+): Promise<void> {
+  const peer = await ctx.db
+    .query("peers")
+    .withIndex("by_peer", (q) => q.eq("peerId", peerId))
+    .unique();
+
+  if (peer && peer.spaceId === spaceId && peer.online) {
+    await ctx.db.patch(peer._id, { online: false });
+  }
+
+  await deletePeerFiles(ctx, spaceId, peerId);
+}
+
+/**
+ * Delete the P2P-only items served by one peer.
+ *
+ * The `by_peer` index is global because PeerJS ids are random and unique; the
+ * extra `spaceId` check keeps a (vanishingly unlikely) id collision from
+ * touching another network's items.
+ */
+export async function deletePeerFiles(
+  ctx: MutationCtx,
+  spaceId: Id<"spaces">,
+  peerId: string,
+): Promise<number> {
+  const items = await ctx.db
+    .query("items")
+    .withIndex("by_peer", (q) => q.eq("peerId", peerId))
+    .collect();
+
+  let deleted = 0;
+
+  for (const item of items) {
+    if (item.spaceId === spaceId && item.storage === "p2p") {
+      await ctx.db.delete(item._id);
+      deleted += 1;
+    }
+  }
+
+  return deleted;
+}
+
+/**
+ * True while any tab of this device has reported within the offline window.
+ *
+ * Stale rows are ignored rather than trusted: a crashed tab never sends
+ * `leave`, and its row may survive until the cron sweeps it.
+ */
+export async function deviceHasLiveTab(
+  ctx: MutationCtx,
+  spaceId: Id<"spaces">,
+  deviceId: string,
+  now: number,
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("presence")
+    .withIndex("by_space_device", (q) =>
+      q.eq("spaceId", spaceId).eq("deviceId", deviceId),
+    )
+    .collect();
+
+  return rows.some((row) => now - row.lastSeenAt < DEVICE_OFFLINE_MS);
+}
+
+/**
+ * Flip a device offline when its last live tab is gone.
+ *
+ * Called by `leave` and by the sweep, so the transition is written once and
+ * only when something actually changed.
+ */
+export async function markDeviceOfflineIfIdle(
+  ctx: MutationCtx,
+  spaceId: Id<"spaces">,
+  deviceId: string,
+  now: number,
+): Promise<void> {
+  if (await deviceHasLiveTab(ctx, spaceId, deviceId, now)) {
+    return;
+  }
+
+  const device = await ctx.db
+    .query("devices")
+    .withIndex("by_space_device", (q) =>
+      q.eq("spaceId", spaceId).eq("deviceId", deviceId),
+    )
+    .unique();
+
+  if (device?.online) {
+    await ctx.db.patch(device._id, { online: false });
+  }
+}
