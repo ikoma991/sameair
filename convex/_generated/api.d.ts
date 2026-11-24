@@ -9,6 +9,9 @@
  */
 
 import type * as board from "../board.js";
+import type * as cleanup from "../cleanup.js";
+import type * as crons from "../crons.js";
+import type * as items from "../items.js";
 import type * as lib_env from "../lib/env.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_limits from "../lib/limits.js";
@@ -17,6 +20,7 @@ import type * as lib_space from "../lib/space.js";
 import type * as lib_token from "../lib/token.js";
 import type * as presence from "../presence.js";
 import type * as session from "../session.js";
+import type * as text from "../text.js";
 
 import type {
   ApiFromModules,
@@ -26,6 +30,9 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   board: typeof board;
+  cleanup: typeof cleanup;
+  crons: typeof crons;
+  items: typeof items;
   "lib/env": typeof lib_env;
   "lib/errors": typeof lib_errors;
   "lib/limits": typeof lib_limits;
@@ -34,6 +41,7 @@ declare const fullApi: ApiFromModules<{
   "lib/token": typeof lib_token;
   presence: typeof presence;
   session: typeof session;
+  text: typeof text;
 }>;
 
 /**
