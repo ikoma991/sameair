@@ -1,9 +1,10 @@
 "use client";
 
 import { useMutation } from "convex/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { api } from "../../convex/_generated/api";
+import { setClockOffset } from "@/lib/client/clock";
 import { HEARTBEAT_INTERVAL_MS } from "@/lib/constants";
 import { useSession } from "./use-session";
 
@@ -14,16 +15,16 @@ import { useSession } from "./use-session";
  * nothing (visible-tab presence only), and the heartbeat deliberately touches
  * no table a board query reads, so an idle board receives no updates.
  *
- * The server echoes `serverTime`; the returned offset keeps countdowns sane on
- * a device whose clock is wrong. `leave` runs on `pagehide` as a best effort —
- * a tab that dies without it is cleaned up by the cron.
+ * The server echoes `serverTime`; that offset is stored in the shared clock so
+ * countdowns stay sane on a device whose clock is wrong. `leave` runs on
+ * `pagehide` as a best effort — a tab that dies without it is cleaned up by
+ * the cron.
  */
 export function usePresence(peerId?: string) {
   const { status, token, identity, handleError } = useSession();
   const heartbeat = useMutation(api.presence.heartbeat);
   const leave = useMutation(api.presence.leave);
 
-  const [clockOffset, setClockOffset] = useState(0);
   const inFlightRef = useRef(false);
 
   const beat = useCallback(async () => {
@@ -48,6 +49,8 @@ export function usePresence(peerId?: string) {
         ...(peerId === undefined ? {} : { peerId }),
       });
 
+      // Shared with every countdown; not React state, so an offset change
+      // does not re-render the board.
       setClockOffset(result.serverTime - Date.now());
     } catch (error) {
       // A rejected token starts a re-derivation; the next tick uses the new
@@ -124,6 +127,4 @@ export function usePresence(peerId?: string) {
       window.removeEventListener("pagehide", onPageHide);
     };
   }, [status, token, identity, leave]);
-
-  return { clockOffset };
 }
