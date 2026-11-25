@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef } from "react";
 
 import { api } from "../../convex/_generated/api";
 import { setClockOffset } from "@/lib/client/clock";
+import { getPeerId } from "@/lib/client/peer-id";
 import { HEARTBEAT_INTERVAL_MS } from "@/lib/constants";
 import { useSession } from "./use-session";
 
@@ -15,12 +16,17 @@ import { useSession } from "./use-session";
  * nothing (visible-tab presence only), and the heartbeat deliberately touches
  * no table a board query reads, so an idle board receives no updates.
  *
+ * The peer id is registered on every beat: files reserved by this tab carry
+ * it, and the sweep treats an item as dead once the peer behind it has no live
+ * presence row. It is stable for the life of the tab, so the peer row is
+ * written once and only its `online` transition is a write.
+ *
  * The server echoes `serverTime`; that offset is stored in the shared clock so
  * countdowns stay sane on a device whose clock is wrong. `leave` runs on
  * `pagehide` as a best effort — a tab that dies without it is cleaned up by
  * the cron.
  */
-export function usePresence(peerId?: string) {
+export function usePresence(peerId: string = getPeerId()) {
   const { status, token, identity, handleError } = useSession();
   const heartbeat = useMutation(api.presence.heartbeat);
   const leave = useMutation(api.presence.leave);
@@ -46,7 +52,7 @@ export function usePresence(peerId?: string) {
         deviceId: identity.deviceId,
         tabId: identity.tabId,
         label: identity.label,
-        ...(peerId === undefined ? {} : { peerId }),
+        peerId,
       });
 
       // Shared with every countdown; not React state, so an offset change
