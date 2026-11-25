@@ -1,9 +1,11 @@
 "use client";
 
 import { cn } from "cn";
+import { useQuery } from "convex/react";
 import { Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { useBoard } from "@/hooks/use-board";
 import { useNow } from "@/hooks/use-now";
@@ -32,6 +34,11 @@ export function FilesTab() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
+  // A direct-only deployment (no bucket configured) must not offer the
+  // checkbox; the server would reject every checked file.
+  const cloud = useQuery(api.uploads.cloudStatus, {});
+  const cloudAvailable = cloud?.available === true;
+
   const labels = new Map(
     (devices?.devices ?? []).map((device) => [device.deviceId, device.label]),
   );
@@ -47,8 +54,17 @@ export function FilesTab() {
     )
     .reverse();
 
-  const { staged, addFiles, removeStaged, shareAll, sharing, notice } =
-    useUpload(files.length);
+  const {
+    staged,
+    addFiles,
+    removeStaged,
+    toggleKeepInCloud,
+    shareAll,
+    cancelUpload,
+    sharing,
+    active,
+    notice,
+  } = useUpload(files.length);
 
   const full = files.length >= MAX_FILES_PER_SPACE;
 
@@ -147,8 +163,12 @@ export function FilesTab() {
         <StagingList
           staged={staged}
           sharing={sharing}
+          active={active}
+          cloudAvailable={cloudAvailable}
           canShare={status === "ready" && identity !== null}
           onRemove={removeStaged}
+          onToggleKeep={toggleKeepInCloud}
+          onCancel={cancelUpload}
           onShare={() => void shareAll()}
         />
       </div>

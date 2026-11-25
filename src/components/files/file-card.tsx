@@ -176,32 +176,38 @@ function describeState(item: {
   variant: BadgeVariant;
   detail: (now: number, expiresAt?: number) => string;
 } {
+  // A cloud upload in flight may already be serving over the LAN fast path, so
+  // the badge describes the copy, not the readiness, whenever one is pending.
+  if (item.b2State === "pending") {
+    return {
+      label: "Uploading",
+      variant: "secondary",
+      detail: () => "Uploading the cloud copy…",
+    };
+  }
+
   if (!item.ready) {
-    return item.storage === "cloud"
-      ? {
-          label: "Uploading",
-          variant: "secondary",
-          detail: () => "Uploading the cloud copy…",
-        }
-      : {
-          label: "Preparing",
-          variant: "secondary",
-          detail: () => "Getting ready to share directly…",
-        };
+    return {
+      label: "Preparing",
+      variant: "secondary",
+      detail: () => "Getting ready to share directly…",
+    };
+  }
+
+  // A failed copy that kept the transfer is a direct item now: the badge says
+  // why it will disappear with the sender's tab.
+  if (item.b2State === "failed") {
+    return {
+      label: "Cloud copy failed",
+      variant: "destructive",
+      detail: () => "Available while the sender's tab stays open",
+    };
   }
 
   if (item.storage === "p2p") {
     return {
       label: "LAN only",
       variant: "outline",
-      detail: () => "Available while the sender's tab stays open",
-    };
-  }
-
-  if (item.b2State === "failed") {
-    return {
-      label: "Cloud copy failed",
-      variant: "destructive",
       detail: () => "Available while the sender's tab stays open",
     };
   }
