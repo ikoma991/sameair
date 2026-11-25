@@ -9,12 +9,15 @@ export type DeviceSummary = {
 };
 
 /**
- * Compact "N online" disclosure listing every device in this space.
+ * Compact "N online" disclosure.
+ *
+ * Only devices that are live right now are listed — the badge and the list
+ * must never disagree. Offline rows stay in the database (they carry the
+ * label a file or note was created with) but they are history, not presence,
+ * and showing them made a closed phone look like it was still in the room.
  *
  * A native `<details>` element gives keyboard and screen-reader behaviour for
- * free; the list is small enough (a handful of devices) that it does not need
- * a popover dependency. Offline devices stay listed and dimmed so the board
- * does not silently lose history when a laptop sleeps.
+ * free; the list is a handful of devices, so no popover dependency.
  */
 export function DeviceList({
   devices,
@@ -23,8 +26,9 @@ export function DeviceList({
   devices: DeviceSummary[];
   currentDeviceId?: string | null;
 }) {
-  const online = devices.filter((device) => device.online).length;
-  const label = `${online} ${online === 1 ? "device" : "devices"} online`;
+  const online = devices.filter((device) => device.online);
+  const count = online.length;
+  const label = `${count} ${count === 1 ? "device" : "devices"} online`;
 
   return (
     <details className="group relative">
@@ -34,7 +38,7 @@ export function DeviceList({
       >
         <span aria-hidden className="bg-primary size-1.5 rounded-full" />
         <span aria-hidden className="tabular-nums">
-          {online} online
+          {count} online
         </span>
         <ChevronDown
           aria-hidden
@@ -44,40 +48,25 @@ export function DeviceList({
 
       <div className="bg-popover text-popover-foreground absolute top-full right-0 z-50 mt-2 w-60 rounded-lg border p-1.5 shadow-lg">
         <p className="text-muted-foreground px-2 py-1 text-[11px] font-medium tracking-wide uppercase">
-          {devices.length} {devices.length === 1 ? "device" : "devices"}
+          {count} {count === 1 ? "device" : "devices"} here
         </p>
 
         <ul className="space-y-0.5">
-          {devices.map((device) => (
+          {online.map((device) => (
             <li
               key={device.deviceId}
               className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
             >
               <span
                 aria-hidden
-                className={
-                  device.online
-                    ? "bg-primary size-1.5 shrink-0 rounded-full"
-                    : "bg-muted-foreground/40 size-1.5 shrink-0 rounded-full"
-                }
+                className="bg-primary size-1.5 shrink-0 rounded-full"
               />
-              <span
-                className={
-                  device.online ? "truncate" : "text-muted-foreground truncate"
-                }
-              >
+              <span className="truncate">
                 {device.label}
                 {device.deviceId === currentDeviceId ? (
                   <span className="text-muted-foreground"> (you)</span>
                 ) : null}
               </span>
-              {device.online ? (
-                <span className="sr-only">online</span>
-              ) : (
-                <span className="text-muted-foreground ml-auto text-[11px]">
-                  offline
-                </span>
-              )}
             </li>
           ))}
         </ul>

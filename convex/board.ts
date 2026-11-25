@@ -136,6 +136,12 @@ const peerValidator = v.object({
  * device costs nothing here. The flags are materialized booleans maintained by
  * `session.join`, `presence.leave`, and the sweep cron.
  *
+ * Only online peers are returned. A missing peer and an offline peer mean the
+ * same thing to the client ("nobody to connect to"), and peer ids are minted
+ * per page load, so returning retired ones would grow this payload with every
+ * reload. Devices are returned in full because their label is the author name
+ * printed on items that can outlive the device.
+ *
  * Online entries come first so the header can count `filter(d => d.online)`
  * and the UI can render the list without re-sorting. Both lists are filtered
  * by `spaceId` from the token, so another network's peer IDs are unreachable.
@@ -150,33 +156,26 @@ export const devices = query({
     const { space } = await requireSpace(ctx, args.token);
     const spaceId = space._id;
 
-    const [onlineDevices, offlineDevices, onlinePeers, offlinePeers] =
-      await Promise.all([
-        ctx.db
-          .query("devices")
-          .withIndex("by_space_online", (q) =>
-            q.eq("spaceId", spaceId).eq("online", true),
-          )
-          .collect(),
-        ctx.db
-          .query("devices")
-          .withIndex("by_space_online", (q) =>
-            q.eq("spaceId", spaceId).eq("online", false),
-          )
-          .collect(),
-        ctx.db
-          .query("peers")
-          .withIndex("by_space_online", (q) =>
-            q.eq("spaceId", spaceId).eq("online", true),
-          )
-          .collect(),
-        ctx.db
-          .query("peers")
-          .withIndex("by_space_online", (q) =>
-            q.eq("spaceId", spaceId).eq("online", false),
-          )
-          .collect(),
-      ]);
+    const [onlineDevices, offlineDevices, onlinePeers] = await Promise.all([
+      ctx.db
+        .query("devices")
+        .withIndex("by_space_online", (q) =>
+          q.eq("spaceId", spaceId).eq("online", true),
+        )
+        .collect(),
+      ctx.db
+        .query("devices")
+        .withIndex("by_space_online", (q) =>
+          q.eq("spaceId", spaceId).eq("online", false),
+        )
+        .collect(),
+      ctx.db
+        .query("peers")
+        .withIndex("by_space_online", (q) =>
+          q.eq("spaceId", spaceId).eq("online", true),
+        )
+        .collect(),
+    ]);
 
     const byLabel = (a: Doc<"devices">, b: Doc<"devices">) => {
       if (a.label !== b.label) {
@@ -198,13 +197,10 @@ export const devices = query({
         label: device.label,
         online: device.online,
       })),
-      peers: [
-        ...onlinePeers.sort(byPeerId),
-        ...offlinePeers.sort(byPeerId),
-      ].map((peer) => ({
+      peers: onlinePeers.sort(byPeerId).map((peer) => ({
         peerId: peer.peerId,
         deviceId: peer.deviceId,
-        online: peer.online,
+        online: true,
       })),
     };
   },

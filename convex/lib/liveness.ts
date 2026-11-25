@@ -13,11 +13,18 @@ import { DEVICE_OFFLINE_MS } from "../../src/lib/shared/limits";
  */
 
 /**
- * Mark a peer offline and drop the files it was the only source for.
+ * Retire a peer and drop the files it was the only source for.
  *
  * P2P-only items cannot outlive their sender, so they are deleted with the
  * peer. Cloud items that also advertised a P2P fast path keep their B2 copy
  * and simply lose the fast path; `files.downloadInfo` checks the peer flag.
+ *
+ * The row itself is then deleted when it serves nothing. A peer id is minted
+ * per page load, so an id kept around after its items are gone is one more
+ * row that every `board.devices` subscriber has to read forever — and it says
+ * exactly the same thing as a missing row ("nobody is listening"). Rows that
+ * still back a cloud item stay until that item expires, so the fast path can
+ * be reported as unavailable rather than unknown.
  */
 export async function markPeerOffline(
   ctx: MutationCtx,
@@ -29,40 +36,41 @@ export async function markPeerOffline(
     .withIndex("by_peer", (q) => q.eq("peerId", peerId))
     .unique();
 
-  if (peer && peer.spaceId === spaceId && peer.online) {
-    await ctx.db.patch(peer._id, { online: false });
+  if (peer && peer.spaceId !== spaceId) {
+    return;
   }
 
-  await deletePeerFiles(ctx, spaceId, peerId);
-}
-
-/**
- * Delete the P2P-only items served by one peer.
- *
- * The `by_peer` index is global because PeerJS ids are random and unique; the
- * extra `spaceId` check keeps a (vanishingly unlikely) id collision from
- * touching another network's items.
- */
-export async function deletePeerFiles(
-  ctx: MutationCtx,
-  spaceId: Id<"spaces">,
-  peerId: string,
-): Promise<number> {
+  // The `by_peer` index is global because PeerJS ids are random and unique; the
+  // `spaceId` check keeps a (vanishingly unlikely) collision from touching
+  // another network's items.
   const items = await ctx.db
     .query("items")
     .withIndex("by_peer", (q) => q.eq("peerId", peerId))
     .collect();
 
-  let deleted = 0;
+  let servedCloudItem = false;
 
   for (const item of items) {
-    if (item.spaceId === spaceId && item.storage === "p2p") {
+    if (item.spaceId !== spaceId) {
+      continue;
+    }
+
+    if (item.storage === "p2p") {
       await ctx.db.delete(item._id);
-      deleted += 1;
+    } else if (item.storage === "cloud") {
+      servedCloudItem = true;
     }
   }
 
-  return deleted;
+  if (!peer) {
+    return;
+  }
+
+  if (!servedCloudItem) {
+    await ctx.db.delete(peer._id);
+  } else if (peer.online) {
+    await ctx.db.patch(peer._id, { online: false });
+  }
 }
 
 /**

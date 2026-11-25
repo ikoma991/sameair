@@ -1,7 +1,7 @@
 import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { api } from "../../convex/_generated/api";
+import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { resetConvexEnv } from "../../convex/lib/env";
 import schema from "../../convex/schema";
@@ -242,7 +242,9 @@ describe("presence.heartbeat", () => {
 
     await beat(t, token);
 
-    expect((await peers(t))[0]!.online).toBe(false);
+    // The peer serves nothing now, so its row is dropped instead of being
+    // kept as an offline tombstone that every board read would carry.
+    expect(await peers(t)).toHaveLength(0);
     expect(await items(t)).toHaveLength(0);
     expect((await presenceRows(t))[0]!.peerId).toBeUndefined();
   });
@@ -413,7 +415,7 @@ describe("presence.leave", () => {
 
     await leave(t, token, { peerId: "peer-a" });
 
-    expect((await peers(t))[0]!.online).toBe(false);
+    expect(await peers(t)).toHaveLength(0);
     expect(await items(t)).toHaveLength(0);
   });
 
@@ -424,5 +426,112 @@ describe("presence.leave", () => {
     await expect(leave(t, tokenFor("laptop", -1))).rejects.toMatchObject({
       data: { code: "TOKEN_EXPIRED" },
     });
+  });
+});
+
+describe("cleanup.sweep for silent deaths", () => {
+  /**
+   * Move a tab's presence back past the offline window.
+   *
+   * A locked phone or a force-quit browser never sends `leave`, so this is the
+   * state the cron actually sees: a row that simply stopped being refreshed.
+   */
+  async function silence(t: TestConvex, tabId?: string) {
+    const staleAt = Date.now() - DEVICE_OFFLINE_MS - 1;
+
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("presence").collect()) {
+        if (tabId === undefined || row.tabId === tabId) {
+          await ctx.db.patch(row._id, { lastSeenAt: staleAt });
+        }
+      }
+    });
+  }
+
+  it("flips a device offline when its tab stops beating", async () => {
+    const t = newSpace();
+    const { token } = await join(t);
+
+    await beat(t, token);
+    await silence(t);
+
+    const result = await t.mutation(internal.cleanup.sweep, {});
+
+    expect(result.stalePresence).toBe(1);
+    expect(await presenceRows(t)).toHaveLength(0);
+    expect((await devices(t))[0]!.online).toBe(false);
+  });
+
+  it("keeps a device online while another tab is still live", async () => {
+    const t = newSpace();
+    const { token } = await join(t);
+
+    await beat(t, token);
+    await beat(t, token, { tabId: OTHER_TAB_ID });
+    await silence(t, TAB_ID);
+
+    await t.mutation(internal.cleanup.sweep, {});
+
+    expect(await presenceRows(t)).toHaveLength(1);
+    expect((await devices(t))[0]!.online).toBe(true);
+  });
+
+  it("retires the peer and drops its direct-only files", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await beat(t, token, { peerId: "peer-a" });
+    await addP2pItem(t, spaceId, "peer-a");
+    await silence(t);
+
+    await t.mutation(internal.cleanup.sweep, {});
+
+    expect(await peers(t)).toHaveLength(0);
+    expect(await items(t)).toHaveLength(0);
+  });
+
+  it("keeps a peer row that still backs a cloud copy", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await beat(t, token, { peerId: "peer-a" });
+    await addCloudItem(t, spaceId, "peer-a");
+    await silence(t);
+
+    await t.mutation(internal.cleanup.sweep, {});
+
+    // The row stays, offline, because it answers "is the LAN fast path for
+    // this kept file still there?" — and the answer is no.
+    expect((await peers(t))[0]!.online).toBe(false);
+    expect(await items(t)).toHaveLength(1);
+  });
+
+  it("leaves live tabs alone", async () => {
+    const t = newSpace();
+    const { token } = await join(t);
+
+    await beat(t, token);
+
+    const result = await t.mutation(internal.cleanup.sweep, {});
+
+    expect(result.stalePresence).toBe(0);
+    expect(await presenceRows(t)).toHaveLength(1);
+    expect((await devices(t))[0]!.online).toBe(true);
+    expect(await items(t)).toHaveLength(0);
+  });
+
+  it("flips the device back online when it returns", async () => {
+    const t = newSpace();
+    const { token } = await join(t);
+
+    await beat(t, token);
+    await silence(t);
+    await t.mutation(internal.cleanup.sweep, {});
+    expect((await devices(t))[0]!.online).toBe(false);
+
+    await beat(t, token);
+
+    expect(await presenceRows(t)).toHaveLength(1);
+    expect((await devices(t))[0]!.online).toBe(true);
   });
 });

@@ -276,7 +276,7 @@ describe("board.devices", () => {
     ]);
   });
 
-  it("lists peers with their online state", async () => {
+  it("lists only peers that are listening right now", async () => {
     const t = newSpace();
     const { token, spaceId } = await join(t);
 
@@ -301,9 +301,10 @@ describe("board.devices", () => {
 
     const board = await t.query(api.board.devices, { token });
 
+    // A peer id is minted per page load, so retired ids are dropped rather
+    // than accumulated: absent and offline mean the same thing to the client.
     expect(board.peers).toEqual([
       { peerId: "peer-a", deviceId: DEVICE_ID, online: true },
-      { peerId: "peer-b", deviceId: OTHER_DEVICE_ID, online: false },
     ]);
   });
 
