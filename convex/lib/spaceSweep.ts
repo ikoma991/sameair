@@ -1,5 +1,6 @@
-import type { Id } from "../_generated/dataModel";
-import type { MutationCtx } from "../_generated/server";
+import type { Doc, Id } from "../_generated/dataModel";
+import { internal } from "../_generated/api";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 // Relative paths on purpose: the Convex bundler does not resolve the `@/` alias.
 import {
@@ -23,10 +24,10 @@ import { holdsCloudReservation, releaseCloudBytes } from "./usage";
  * - abandoned reservations (`ready: false` for longer than the hold),
  * - P2P items whose sender is no longer serving them.
  *
- * Cloud items that own an object are skipped: deleting the row before the
- * object would leak storage until the lifecycle rule fired. Phase 4 replaces
- * this with a sweep that schedules the object deletion too. Nothing creates
- * such an item yet.
+ * A cloud row deletes its object through a scheduled action, because a mutation
+ * cannot do network I/O. Scheduling is fire-and-forget, so the row and the
+ * object are removed within one action, and the 1-day lifecycle rule on the
+ * bucket stays a backstop rather than the mechanism.
  */
 export type SpaceSweepResult = {
   expired: number;
@@ -51,10 +52,6 @@ export async function sweepSpaceItems(
   };
 
   for (const item of items) {
-    if (item.b2Key !== undefined) {
-      continue;
-    }
-
     if (item.expiresAt !== undefined && item.expiresAt <= now) {
       await discard(ctx, item);
       result.expired += 1;
@@ -96,8 +93,8 @@ export async function sweepSpaceItems(
  * suspended (phone locked, laptop asleep) stops beating but does not send
  * `leave`, so its peer row can still say online for up to a sweep interval.
  */
-async function peerIsServing(
-  ctx: MutationCtx,
+export async function peerIsServing(
+  ctx: QueryCtx | MutationCtx,
   spaceId: Id<"spaces">,
   peerId: string,
   now: number,
@@ -123,16 +120,21 @@ async function peerIsServing(
   );
 }
 
-/** Delete a row, releasing any cloud reservation it still holds. */
-async function discard(
-  ctx: MutationCtx,
-  item: {
-    _id: Id<"items">;
-    sizeBytes: number;
-    storage: string;
-    b2State: string;
-  },
-): Promise<void> {
+/**
+ * Delete a row, its object, and its claim on the global ledger.
+ *
+ * The object deletion is scheduled before the row is deleted, so a crash
+ * between the two leaves an orphan *scheduled* rather than forgotten. If the
+ * schedule succeeds and the delete fails, the sweep runs again and schedules
+ * again — deleting a missing object is a no-op.
+ */
+async function discard(ctx: MutationCtx, item: Doc<"items">): Promise<void> {
+  if (item.b2Key !== undefined) {
+    await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
+      key: item.b2Key,
+    });
+  }
+
   if (holdsCloudReservation(item)) {
     await releaseCloudBytes(ctx, item.sizeBytes);
   }

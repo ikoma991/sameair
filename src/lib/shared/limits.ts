@@ -22,6 +22,17 @@ export const GLOBAL_CLOUD_CAP_BYTES = 9 * 1024 ** 3; // under B2's 10 GB
 export const MAX_SPACE_CLOUD_BYTES = 500 * 1024 ** 2; // 5 x 100 MiB
 
 /**
+ * How long a presigned URL stays usable.
+ *
+ * A PUT has to outlive a slow 100 MiB upload on a phone, so it is ten minutes;
+ * a GET only has to cover the click that asked for it, so five is plenty. Both
+ * are bounded by the S3 signature maximum of seven days, and neither is a
+ * credential worth reusing: each is scoped to one object and one method.
+ */
+export const PRESIGN_PUT_TTL_SECONDS = 10 * 60;
+export const PRESIGN_GET_TTL_SECONDS = 5 * 60;
+
+/**
  * Fixed-window rate limits, keyed per device.
  *
  * These are anti-abuse heuristics, not a security boundary: a caller can rotate

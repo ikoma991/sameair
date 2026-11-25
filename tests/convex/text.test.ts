@@ -345,7 +345,7 @@ describe("cleanup.sweep", () => {
     expect(await t.run(async (ctx) => ctx.db.get(expired))).toBeNull();
   });
 
-  it("leaves expired items that still own a cloud object", async () => {
+  it("removes an expired item that owns a cloud object", async () => {
     const t = newSpace();
     const { spaceId } = await join(t);
     const now = Date.now();
@@ -368,8 +368,10 @@ describe("cleanup.sweep", () => {
       }),
     );
 
-    expect((await t.mutation(internal.cleanup.sweep, {})).removed).toBe(0);
-    expect(await t.run(async (ctx) => ctx.db.get(withObject))).not.toBeNull();
+    // The row goes now; its object is deleted by the scheduled action that the
+    // storage suite asserts against a fake bucket.
+    expect((await t.mutation(internal.cleanup.sweep, {})).removed).toBe(1);
+    expect(await t.run(async (ctx) => ctx.db.get(withObject))).toBeNull();
   });
 
   it("is idempotent", async () => {
@@ -380,7 +382,9 @@ describe("cleanup.sweep", () => {
 
     await expect(t.mutation(internal.cleanup.sweep, {})).resolves.toEqual({
       removed: 0,
+      abandoned: 0,
       stalePresence: 0,
+      ledgerReconciled: false,
     });
   });
 });

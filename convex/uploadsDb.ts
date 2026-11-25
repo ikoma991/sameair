@@ -3,9 +3,13 @@ import { v } from "convex/values";
 // Relative paths on purpose: the Convex bundler does not resolve the `@/` alias.
 import { isValidDeviceId, isValidPeerId } from "../src/lib/shared/ids";
 
-import { internalMutation } from "./_generated/server";
+import type { Doc } from "./_generated/dataModel";
+import { internal } from "./_generated/api";
+import type { MutationCtx } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { fail } from "./lib/errors";
 import {
+  CLOUD_TTL_MS,
   MAX_FILES_PER_SPACE,
   MAX_FILE_BYTES,
   MAX_SPACE_CLOUD_BYTES,
@@ -14,11 +18,16 @@ import {
 import { consumeRateLimit } from "./lib/rateLimit";
 import { normalizeMimeType, sanitizeFileName } from "./lib/sanitize";
 import { requireSpace } from "./lib/space";
-import { sweepSpaceItems } from "./lib/spaceSweep";
-import { reserveCloudBytes } from "./lib/usage";
+import { peerIsServing, sweepSpaceItems } from "./lib/spaceSweep";
+import { objectKey, randomKeySuffix } from "./lib/storage/key";
+import {
+  holdsCloudReservation,
+  releaseCloudBytes,
+  reserveCloudBytes,
+} from "./lib/usage";
 
 /**
- * File reservation.
+ * File reservation and the state transitions that follow it.
  *
  * A file occupies one of five slots from the moment it is reserved, before any
  * byte moves. Pending rows are visible on every device (`ready: false`) so a
@@ -51,6 +60,13 @@ export const reserve = internalMutation({
     itemId: v.id("items"),
     mode: modeValidator,
     slot: v.number(),
+    // Sanitized values. The browser must sign and send exactly these, not the
+    // name and type it reported.
+    fileName: v.string(),
+    mimeType: v.string(),
+    sizeBytes: v.number(),
+    /** Server-only: names the object to sign. Never returned to a client. */
+    b2Key: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
     const { space } = await requireSpace(ctx, args.token);
@@ -149,13 +165,177 @@ export const reserve = internalMutation({
       createdAt: now,
     });
 
+    // Built here rather than by the action: the key needs the id, and the
+    // prefix makes the owning item obvious in the bucket.
+    let b2Key: string | undefined;
+
+    if (args.keepInCloud) {
+      b2Key = objectKey(itemId, randomKeySuffix(), fileName);
+      await ctx.db.patch(itemId, { b2Key });
+    }
+
     return {
       itemId,
       mode: args.keepInCloud ? ("cloud" as const) : ("p2p" as const),
       slot,
+      fileName,
+      mimeType,
+      sizeBytes: args.size,
+      ...(b2Key === undefined ? {} : { b2Key }),
     };
   },
 });
+
+/**
+ * What a finishing upload needs to verify itself, or `null`.
+ *
+ * `null` covers every reason the caller must not write: a missing row, another
+ * space's row, a direct item, or a cloud copy that was already settled. The
+ * action cannot distinguish those, which is the point — it fails closed.
+ */
+export const uploadTarget = internalQuery({
+  args: {
+    token: v.string(),
+    itemId: v.id("items"),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      b2Key: v.string(),
+      sizeBytes: v.number(),
+      mimeType: v.string(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const { space } = await requireSpace(ctx, args.token);
+    const item = await ctx.db.get(args.itemId);
+
+    if (
+      !item ||
+      item.spaceId !== space._id ||
+      item.kind !== "file" ||
+      item.storage !== "cloud" ||
+      item.b2State !== "pending" ||
+      item.b2Key === undefined
+    ) {
+      return null;
+    }
+
+    return {
+      b2Key: item.b2Key,
+      sizeBytes: item.sizeBytes,
+      mimeType: item.mimeType ?? "",
+    };
+  },
+});
+
+/**
+ * Mark a cloud reservation as uploaded.
+ *
+ * Re-checks that the row is still a pending cloud item: a delete or a failure
+ * may have committed while the action was talking to the bucket. When that
+ * happened the caller deletes the object, so nothing is orphaned.
+ */
+export const markReady = internalMutation({
+  args: { itemId: v.id("items") },
+  returns: v.object({
+    ok: v.boolean(),
+    expiresAt: v.optional(v.number()),
+  }),
+  handler: async (ctx, args) => {
+    const item = await ctx.db.get(args.itemId);
+
+    if (
+      !item ||
+      item.kind !== "file" ||
+      item.storage !== "cloud" ||
+      item.b2State !== "pending" ||
+      item.b2Key === undefined
+    ) {
+      return { ok: false };
+    }
+
+    const now = Date.now();
+    const expiresAt = now + CLOUD_TTL_MS;
+
+    await ctx.db.patch(item._id, {
+      b2State: "ready",
+      ready: true,
+      readyAt: now,
+      expiresAt,
+    });
+
+    return { ok: true, expiresAt };
+  },
+});
+
+export const markFailed = internalMutation({
+  args: { itemId: v.id("items") },
+  returns: v.object({ kept: v.boolean() }),
+  handler: async (ctx, args) => {
+    const item = await ctx.db.get(args.itemId);
+
+    return await settleFailedUpload(ctx, item);
+  },
+});
+
+/**
+ * Resolve a cloud upload that will not become ready.
+ *
+ * A cloud item that is already downloadable over the sender's tab is worth
+ * keeping: it loses the cloud copy, keeps the transfer, and the ledger gives
+ * the bytes back. Anything else is not downloadable at all — a failed cloud
+ * copy with no live sender would sit in a slot until its reservation timed out,
+ * so it is removed now.
+ *
+ * Idempotent, because both the client and the sweep may call it for the same
+ * row. `kept` answers "is the file still on the board?".
+ */
+export async function settleFailedUpload(
+  ctx: MutationCtx,
+  item: Doc<"items"> | null,
+): Promise<{ kept: boolean }> {
+  if (!item) {
+    return { kept: false };
+  }
+
+  if (
+    item.kind !== "file" ||
+    item.storage !== "cloud" ||
+    item.b2State !== "pending"
+  ) {
+    return { kept: true };
+  }
+
+  if (item.b2Key !== undefined) {
+    await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
+      key: item.b2Key,
+    });
+  }
+
+  if (holdsCloudReservation(item)) {
+    await releaseCloudBytes(ctx, item.sizeBytes);
+  }
+
+  const stillServing =
+    item.ready &&
+    item.peerId !== undefined &&
+    (await peerIsServing(ctx, item.spaceId, item.peerId, Date.now()));
+
+  if (stillServing) {
+    await ctx.db.patch(item._id, {
+      storage: "p2p",
+      b2State: "failed",
+      expiresAt: undefined,
+    });
+
+    return { kept: true };
+  }
+
+  await ctx.db.delete(item._id);
+
+  return { kept: false };
+}
 
 /**
  * The lowest unused slot between 1 and `MAX_FILES_PER_SPACE`.

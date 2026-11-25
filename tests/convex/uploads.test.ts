@@ -414,6 +414,14 @@ describe("uploads.start (direct)", () => {
 });
 
 describe("cloud reservations", () => {
+  it("reports no cloud copies when the deployment has no bucket", async () => {
+    const t = newSpace();
+
+    await expect(t.query(api.uploads.cloudStatus, {})).resolves.toEqual({
+      available: false,
+    });
+  });
+
   it("claims the global ledger and releases it on delete", async () => {
     const t = newSpace();
     const laptop = await join(t, { peerId: PEER_ID });
@@ -494,7 +502,7 @@ describe("cloud reservations", () => {
     ).rejects.toMatchObject({ data: { code: "STORAGE_CAP" } });
   });
 
-  it("is not reachable from uploads.start until storage is wired", async () => {
+  it("refuses a cloud copy when the deployment has no bucket", async () => {
     const t = newSpace();
     const laptop = await join(t, { peerId: PEER_ID });
 

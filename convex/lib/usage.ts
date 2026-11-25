@@ -98,6 +98,23 @@ export async function currentCloudLedger(
   return await readLedger(ctx);
 }
 
+/**
+ * Overwrite the ledger with a value derived from the items table.
+ *
+ * Only the cleanup cron calls this, after it has scanned the rows that actually
+ * hold bytes. Writing the sum rather than a delta means a drifted ledger is
+ * repaired in one step instead of being slowly nudged back by releases.
+ */
+export async function reconcileCloudLedger(
+  ctx: MutationCtx,
+  ledger: CloudLedger,
+): Promise<void> {
+  await writeLedger(ctx, {
+    cloudBytes: Math.max(0, ledger.cloudBytes),
+    cloudCount: Math.max(0, ledger.cloudCount),
+  });
+}
+
 async function writeLedger(
   ctx: MutationCtx,
   ledger: CloudLedger,

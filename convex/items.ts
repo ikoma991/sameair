@@ -1,8 +1,10 @@
 import { v } from "convex/values";
 
-import { mutation } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { internalQuery, mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
 import { requireSpace } from "./lib/space";
+import { peerIsServing } from "./lib/spaceSweep";
 import { holdsCloudReservation, releaseCloudBytes } from "./lib/usage";
 
 /**
@@ -18,8 +20,8 @@ import { holdsCloudReservation, releaseCloudBytes } from "./lib/usage";
  * A cloud item also gives its bytes back to the global ledger here, so a
  * cancelled upload stops counting against the cap immediately.
  *
- * The B2 object itself is deleted by a scheduled storage action in Phase 4;
- * `b2Key` is unset until then, so nothing is left behind today.
+ * The object itself outlives the row by exactly one scheduled action, because
+ * a mutation cannot make the network call that removes it.
  */
 export const remove = mutation({
   args: {
@@ -38,6 +40,14 @@ export const remove = mutation({
       fail("GONE");
     }
 
+    if (item.b2Key !== undefined) {
+      // Scheduled before the row goes, so a crash between the two leaves an
+      // orphan queued rather than forgotten.
+      await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
+        key: item.b2Key,
+      });
+    }
+
     if (holdsCloudReservation(item)) {
       await releaseCloudBytes(ctx, item.sizeBytes);
     }
@@ -45,5 +55,65 @@ export const remove = mutation({
     await ctx.db.delete(item._id);
 
     return null;
+  },
+});
+
+/**
+ * What the download action needs, or `null` when this space cannot see the item.
+ *
+ * Both routes are described rather than chosen: only the action knows the
+ * clock and the bucket, and the client decides between them. `now` is a
+ * parameter because a query must be deterministic — the same reason expiry is
+ * materialized instead of computed here.
+ *
+ * A text note, another space's file, and a file that never became ready all
+ * answer `null`: the caller must not be able to tell them apart.
+ */
+export const downloadTarget = internalQuery({
+  args: {
+    token: v.string(),
+    itemId: v.id("items"),
+    now: v.number(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      ready: v.boolean(),
+      peerId: v.union(v.null(), v.string()),
+      peerServing: v.boolean(),
+      cloudReady: v.boolean(),
+      b2Key: v.union(v.null(), v.string()),
+      expiresAt: v.union(v.null(), v.number()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const { space } = await requireSpace(ctx, args.token);
+
+    const item = await ctx.db.get(args.itemId);
+
+    if (!item || item.spaceId !== space._id || item.kind !== "file") {
+      return null;
+    }
+
+    // A direct item is only downloadable while its sender is actually there;
+    // a cloud copy is only downloadable while it exists and has not expired.
+    const peerServing =
+      item.peerId !== undefined &&
+      (await peerIsServing(ctx, space._id, item.peerId, args.now));
+
+    const cloudReady =
+      item.b2State === "ready" &&
+      item.b2Key !== undefined &&
+      item.expiresAt !== undefined &&
+      item.expiresAt > args.now;
+
+    return {
+      ready: item.ready,
+      peerId: item.peerId ?? null,
+      peerServing,
+      cloudReady,
+      b2Key: item.b2Key ?? null,
+      expiresAt: item.expiresAt ?? null,
+    };
   },
 });
