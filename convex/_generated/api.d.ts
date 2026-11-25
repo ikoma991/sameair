@@ -16,11 +16,17 @@ import type * as lib_env from "../lib/env.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_limits from "../lib/limits.js";
 import type * as lib_liveness from "../lib/liveness.js";
+import type * as lib_rateLimit from "../lib/rateLimit.js";
+import type * as lib_sanitize from "../lib/sanitize.js";
 import type * as lib_space from "../lib/space.js";
+import type * as lib_spaceSweep from "../lib/spaceSweep.js";
 import type * as lib_token from "../lib/token.js";
+import type * as lib_usage from "../lib/usage.js";
 import type * as presence from "../presence.js";
 import type * as session from "../session.js";
 import type * as text from "../text.js";
+import type * as uploads from "../uploads.js";
+import type * as uploadsDb from "../uploadsDb.js";
 
 import type {
   ApiFromModules,
@@ -37,11 +43,17 @@ declare const fullApi: ApiFromModules<{
   "lib/errors": typeof lib_errors;
   "lib/limits": typeof lib_limits;
   "lib/liveness": typeof lib_liveness;
+  "lib/rateLimit": typeof lib_rateLimit;
+  "lib/sanitize": typeof lib_sanitize;
   "lib/space": typeof lib_space;
+  "lib/spaceSweep": typeof lib_spaceSweep;
   "lib/token": typeof lib_token;
+  "lib/usage": typeof lib_usage;
   presence: typeof presence;
   session: typeof session;
   text: typeof text;
+  uploads: typeof uploads;
+  uploadsDb: typeof uploadsDb;
 }>;
 
 /**

@@ -28,6 +28,12 @@ const EXPECTED = {
   STALE_SPACE_MS: 24 * 60 * 60 * 1000, // 24 hours
   GLOBAL_CLOUD_CAP_BYTES: 9 * 1024 ** 3, // 9 GB, under B2's 10 GB
   MAX_SPACE_CLOUD_BYTES: 500 * 1024 ** 2, // 5 x 100 MiB
+  RATE_LIMITS: {
+    sessionJoin: { limit: 10, windowMs: 60 * 1000 }, // 10/min per device
+    textCreate: { limit: 20, windowMs: 60 * 1000 }, // 20/min per device
+    uploadsStart: { limit: 10, windowMs: 10 * 60 * 1000 }, // 10/10 min
+    itemsRemove: { limit: 60, windowMs: 60 * 1000 }, // 60/min per device
+  },
 } as const;
 
 type LimitKey = keyof typeof EXPECTED;
@@ -35,7 +41,8 @@ type LimitKey = keyof typeof EXPECTED;
 describe("shared limits", () => {
   it("matches the values documented in AGENTS.md section 6", () => {
     for (const [key, value] of Object.entries(EXPECTED)) {
-      expect(canonical[key as LimitKey]).toBe(value);
+      // `toEqual` for the rate-limit object, `toBe` for the numeric scalars.
+      expect(canonical[key as LimitKey]).toEqual(value);
     }
   });
 
@@ -47,8 +54,8 @@ describe("shared limits", () => {
     expect(Object.keys(convexLimits).sort()).toEqual(expectedKeys);
 
     for (const key of expectedKeys) {
-      expect(clientLimits[key as LimitKey]).toBe(canonical[key as LimitKey]);
-      expect(convexLimits[key as LimitKey]).toBe(canonical[key as LimitKey]);
+      expect(clientLimits[key as LimitKey]).toEqual(canonical[key as LimitKey]);
+      expect(convexLimits[key as LimitKey]).toEqual(canonical[key as LimitKey]);
     }
   });
 });

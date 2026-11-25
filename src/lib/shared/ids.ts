@@ -15,6 +15,13 @@ export const DEVICE_ID_REGEX =
 /** Matches `crypto.randomUUID()` and `nanoid`, the two client generators. */
 export const TAB_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
 
+/**
+ * PeerJS ids are the same alphabet: a client-chosen id, or one from the
+ * signaling server's own generator. `peerId` is not a credential — the P2P
+ * token authorizes a transfer — so shape validation is enough here.
+ */
+export const PEER_ID_REGEX = TAB_ID_REGEX;
+
 export const MAX_LABEL_LENGTH = 64;
 
 /** Control characters would render as invisible noise or split log lines. */
@@ -26,6 +33,10 @@ export function isValidDeviceId(value: string): boolean {
 
 export function isValidTabId(value: string): boolean {
   return TAB_ID_REGEX.test(value);
+}
+
+export function isValidPeerId(value: string): boolean {
+  return PEER_ID_REGEX.test(value);
 }
 
 /**

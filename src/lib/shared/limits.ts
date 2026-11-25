@@ -20,3 +20,17 @@ export const SWEEP_CRON = "1 minute" as const;
 export const STALE_SPACE_MS = 24 * 60 * 60 * 1000;
 export const GLOBAL_CLOUD_CAP_BYTES = 9 * 1024 ** 3; // under B2's 10 GB
 export const MAX_SPACE_CLOUD_BYTES = 500 * 1024 ** 2; // 5 x 100 MiB
+
+/**
+ * Fixed-window rate limits, keyed per device.
+ *
+ * These are anti-abuse heuristics, not a security boundary: a caller can rotate
+ * `deviceId` at will. `presence.heartbeat` is deliberately absent because it is
+ * the liveness signal, and throttling it would make devices look offline.
+ */
+export const RATE_LIMITS = {
+  sessionJoin: { limit: 10, windowMs: 60_000 },
+  textCreate: { limit: 20, windowMs: 60_000 },
+  uploadsStart: { limit: 10, windowMs: 10 * 60_000 },
+  itemsRemove: { limit: 60, windowMs: 60_000 },
+} as const;

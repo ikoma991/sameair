@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
 import { requireSpace } from "./lib/space";
+import { holdsCloudReservation, releaseCloudBytes } from "./lib/usage";
 
 /**
  * Delete any item in the caller's space.
@@ -14,9 +15,11 @@ import { requireSpace } from "./lib/space";
  *
  * This is also the cancel path for a pending upload: deleting the document is
  * enough to stop it being served, and the slot is recomputed from live rows.
+ * A cloud item also gives its bytes back to the global ledger here, so a
+ * cancelled upload stops counting against the cap immediately.
  *
- * Cloud objects need one more step (release the ledger reservation and schedule
- * the B2 delete); that lands with uploads in Phase 4.
+ * The B2 object itself is deleted by a scheduled storage action in Phase 4;
+ * `b2Key` is unset until then, so nothing is left behind today.
  */
 export const remove = mutation({
   args: {
@@ -33,6 +36,10 @@ export const remove = mutation({
     // caller learns nothing about items outside its own network.
     if (!item || item.spaceId !== space._id) {
       fail("GONE");
+    }
+
+    if (holdsCloudReservation(item)) {
+      await releaseCloudBytes(ctx, item.sizeBytes);
     }
 
     await ctx.db.delete(item._id);

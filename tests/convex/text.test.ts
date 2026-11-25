@@ -380,6 +380,7 @@ describe("cleanup.sweep", () => {
 
     await expect(t.mutation(internal.cleanup.sweep, {})).resolves.toEqual({
       removed: 0,
+      stalePresence: 0,
     });
   });
 });
