@@ -1,7 +1,7 @@
 import { networkInterfaces } from "node:os";
 import type { NextConfig } from "next";
 
-import { contentSecurityPolicy } from "./src/lib/server/csp";
+import { contentSecurityPolicy } from "./src/lib/shared/csp";
 
 /**
  * Development-only dev-origin allowlist.

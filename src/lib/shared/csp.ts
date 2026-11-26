@@ -1,6 +1,11 @@
 /**
  * Content-Security-Policy for the static shell.
  *
+ * Isomorphic and secret-free: it takes the environment as an argument, so the
+ * Next.js build config and the unit tests can both call it. It lives under
+ * `shared/` rather than `server/` because `next.config.ts` imports it before
+ * any server runtime exists, and `server-only` would throw there.
+ *
  * The app talks to exactly three kinds of origin, and each has a reason:
  *
  * - `*.convex.cloud` over HTTPS and WSS: queries, mutations, and the live

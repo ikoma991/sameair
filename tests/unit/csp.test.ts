@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { contentSecurityPolicy } from "../../src/lib/server/csp";
+import { contentSecurityPolicy } from "../../src/lib/shared/csp";
 
 const PRODUCTION_ENV = {
   NODE_ENV: "production",
