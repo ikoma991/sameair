@@ -6,6 +6,7 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { resetConvexEnv } from "../../convex/lib/env";
 import schema from "../../convex/schema";
 import { createSessionToken } from "../../src/lib/shared/token";
+import { forgeSignature } from "../fixtures/forged-token";
 
 const modules = import.meta.glob("../../convex/**/*.ts");
 
@@ -344,7 +345,7 @@ describe("board.devices", () => {
 
     await expect(
       t.query(api.board.devices, {
-        token: tokenFor("laptop").replace(/.$/, "A"),
+        token: forgeSignature(tokenFor("laptop")),
       }),
     ).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
   });

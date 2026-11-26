@@ -7,6 +7,7 @@ import { requireSpace } from "../../convex/lib/space";
 import schema from "../../convex/schema";
 import { RATE_LIMITS } from "../../src/lib/shared/limits";
 import { createSessionToken } from "../../src/lib/shared/token";
+import { forgeSignature } from "../fixtures/forged-token";
 
 /**
  * Backend tests run against `convex-test`'s in-memory Convex mock, with the
@@ -265,13 +266,10 @@ describe("session.join", () => {
   it("rejects a forged token without creating anything", async () => {
     const t = newSpace();
 
-    // Flip the first signature character: every bit of it maps to the first
-    // byte, unlike the last one, whose low bits are base64 padding.
-    const parts = tokenFor("laptop").split(".");
-    const signature = parts[2]!;
-    parts[2] = `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
-
-    await expectCode(join(t, { token: parts.join(".") }), "UNAUTHORIZED");
+    await expectCode(
+      join(t, { token: forgeSignature(tokenFor("laptop")) }),
+      "UNAUTHORIZED",
+    );
 
     expect((await tables(t)).spaces).toHaveLength(0);
   });
