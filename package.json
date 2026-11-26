@@ -12,7 +12,11 @@
     "format:check": "prettier --check .",
     "icons": "node scripts/generate-icons.mjs",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:e2e:install": "playwright install chromium",
+    "test:e2e:cloud": "E2E_CLOUD=1 playwright test tests/e2e/cloud.spec.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1176.0",
@@ -33,6 +37,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
@@ -40,6 +45,7 @@
     "convex-test": "^0.0.73",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "peer": "1.0.2",
     "prettier": "^3.10.1",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "shadcn": "4.23.0",
