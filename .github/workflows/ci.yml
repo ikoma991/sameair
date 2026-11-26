@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, typecheck, unit and backend tests, build
+    runs-on: ubuntu-latest
+
+    env:
+      # The board mounts the Convex client during prerendering, so `next build`
+      # needs a URL even though nothing connects at build time. These are
+      # placeholders, not credentials.
+      NEXT_PUBLIC_CONVEX_URL: https://ci-placeholder.convex.cloud
+      NEXT_PUBLIC_CONVEX_SITE_URL: https://ci-placeholder.convex.site
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+# The Playwright suite is intentionally not wired here: it drives a real Convex
+# deployment and a real storage bucket, so it needs a deploy key and secrets
+# that pull requests from forks cannot have. Run it against the deployment you
+# are about to promote, and keep this job hermetic.
