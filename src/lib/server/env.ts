@@ -52,6 +52,10 @@ export const envSchema = z.object({
   NEXT_PUBLIC_CONVEX_URL: httpUrl("NEXT_PUBLIC_CONVEX_URL"),
   NEXT_PUBLIC_CONVEX_SITE_URL: httpUrl("NEXT_PUBLIC_CONVEX_SITE_URL"),
 
+  // Backblaze S3 endpoint, used only to build the CSP connect-src allowlist.
+  // It is public configuration; the key pair lives in the Convex deployment.
+  B2_ENDPOINT: httpUrl("B2_ENDPOINT").optional(),
+
   // PeerJS signaling. Defaults match PeerJS Cloud; override for local tests.
   NEXT_PUBLIC_PEERJS_HOST: z.string().min(1).default("0.peerjs.com"),
   NEXT_PUBLIC_PEERJS_PORT: z.coerce

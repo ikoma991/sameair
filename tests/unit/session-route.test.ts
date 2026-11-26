@@ -155,6 +155,25 @@ describe("POST /api/session", () => {
     expect(await response.json()).toMatchObject({ code: "VALIDATION" });
   });
 
+  it("accepts a request from the app origin", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+
+    const response = await post(validBody(), { origin: ENV.APP_ORIGIN });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses a request from another origin", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+
+    const response = await post(validBody(), {
+      origin: "https://evil.example",
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
   it("uses x-real-ip in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
 

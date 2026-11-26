@@ -1,5 +1,6 @@
 import { getEnv } from "@/lib/server/env";
 import { resolveSpace } from "@/lib/server/network";
+import { isAllowedOrigin } from "@/lib/server/security";
 import { signSessionToken } from "@/lib/server/token";
 import type { ErrorCode } from "@/lib/shared/errors";
 import { sessionRequestSchema } from "@/lib/shared/schemas";
@@ -25,6 +26,12 @@ export async function POST(request: Request): Promise<Response> {
   // secret. The thrown message lists variable names, never values.
   const env = getEnv();
   const isProduction = process.env.NODE_ENV === "production";
+
+  // Refuse a cross-site post before any work: the token is a bearer
+  // credential, and only this app's own origin needs to mint one.
+  if (!isAllowedOrigin(request, env.APP_ORIGIN)) {
+    return problem(403, "UNAUTHORIZED", "Origin not allowed.");
+  }
 
   let body: unknown;
 

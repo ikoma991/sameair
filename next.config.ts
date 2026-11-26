@@ -1,6 +1,8 @@
 import { networkInterfaces } from "node:os";
 import type { NextConfig } from "next";
 
+import { contentSecurityPolicy } from "./src/lib/server/csp";
+
 /**
  * Development-only dev-origin allowlist.
  *
@@ -41,11 +43,13 @@ function devOrigins(): string[] {
 /**
  * Baseline hardening applied to every response.
  *
- * The Content-Security-Policy lands later (task 6.4), once the Backblaze and
- * PeerJS origins it has to allow are known — guessing them now would either
- * break the app or ship a policy so loose it is decorative.
+ * The CSP is built from the deployment's Convex, PeerJS, and B2 origins so the
+ * live socket, the signaling handshake, and the presigned upload all pass,
+ * while any other origin is refused. `B2_ENDPOINT` is public configuration, not
+ * a credential: the key pair stays in the Convex deployment.
  */
 const securityHeaders = [
+  { key: "Content-Security-Policy", value: contentSecurityPolicy() },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -56,6 +60,15 @@ const securityHeaders = [
     value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   },
 ];
+
+if (process.env.NODE_ENV === "production" && !process.env.B2_ENDPOINT) {
+  // Without the exact endpoint, `connect-src` omits Backblaze and every cloud
+  // upload is blocked by the browser. Loud at build time beats a mysterious
+  // upload failure in production.
+  console.warn(
+    "B2_ENDPOINT is not set: the CSP will not allow cloud uploads. Set it to the same S3 endpoint as the Convex deployment.",
+  );
+}
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
