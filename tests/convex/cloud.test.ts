@@ -242,6 +242,22 @@ describe("uploads.start (cloud)", () => {
     expect(result.mode).toBe("cloud");
   });
 
+  it("refuses a direct share when the deployment has no transfer secret", async () => {
+    const t = newSpace();
+    const laptop = await join(t, { peerId: PEER_ID });
+
+    delete process.env.P2P_TOKEN_SECRET;
+    resetConvexEnv();
+
+    // A row nobody could ever fetch would hold a slot until its reservation
+    // timed out; the honest answer is to refuse the upload.
+    await expect(
+      start(t, { token: laptop.token, keepInCloud: false }),
+    ).rejects.toMatchObject({ data: { code: "VALIDATION" } });
+
+    expect(await ledger(t)).toBeNull();
+  });
+
   it("never stores an object for a direct share", async () => {
     const t = newSpace();
     const laptop = await join(t, { peerId: PEER_ID });
@@ -542,6 +558,21 @@ describe("files.downloadInfo", () => {
       tabId: TAB_ID,
       peerId: PEER_ID,
     });
+
+    await expect(
+      t.action(api.files.downloadInfo, { token: laptop.token, itemId }),
+    ).rejects.toMatchObject({ data: { code: "GONE" } });
+  });
+
+  it("ends the fast path when a kept copy expires", async () => {
+    const t = newSpace();
+    const laptop = await join(t, { peerId: PEER_ID });
+    const { itemId } = await readyCloudCopy(t, laptop.token);
+
+    // The sender is still live, but the countdown the user saw has ended.
+    await t.run(async (ctx) =>
+      ctx.db.patch(itemId, { expiresAt: Date.now() - 1 }),
+    );
 
     await expect(
       t.action(api.files.downloadInfo, { token: laptop.token, itemId }),
