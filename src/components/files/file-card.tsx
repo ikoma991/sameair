@@ -77,12 +77,14 @@ export function FileCard({
   // reloaded tab still shares the device id but no longer has the `File`.
   const localShare = getShare(id) !== undefined;
 
-  // A direct file dies with its sender's tab, so there is nothing to offer
-  // once the peer is gone.
-  const canDownload = ready && (localShare || senderOnline);
+  // A direct file dies with its sender's tab; a kept one survives it. The
+  // button is disabled only when neither route exists, rather than letting a
+  // click discover it.
+  const canDownload =
+    ready && (localShare || senderOnline || b2State === "ready");
   const disabledReason = !ready
     ? "This file is still being prepared."
-    : "The sender is offline.";
+    : "The sender is offline and no cloud copy was kept.";
 
   async function onDelete() {
     if (token === null) {

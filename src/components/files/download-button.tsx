@@ -33,7 +33,8 @@ export function DownloadButton({
 
   const mine = status?.itemId === itemId ? status : null;
   const phase = mine?.phase ?? null;
-  const busy = phase === "connecting" || phase === "direct";
+  const busy =
+    phase === "connecting" || phase === "direct" || phase === "cloud";
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -85,6 +86,8 @@ function labelFor(phase: string | null, percent: number): string {
       return "Connecting…";
     case "direct":
       return `Downloading ${percent}%`;
+    case "cloud":
+      return "Opening copy…";
     case "done":
       return "Download again";
     case "error":

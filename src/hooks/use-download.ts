@@ -6,24 +6,26 @@ import { useCallback, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { ensurePeer } from "@/lib/client/peer";
-import { saveBlob } from "@/lib/client/save";
+import { openCloudCopy, saveBlob } from "@/lib/client/save";
 import { getShare } from "@/lib/client/share";
 import { receiveFileFromPeer, TransferError } from "@/lib/client/transfer";
 import { parseAppError } from "@/lib/shared/errors";
 import { useSession } from "./use-session";
 
 /**
- * Downloading one file from the tab that shared it.
+ * Downloading one file, with the direct route tried first.
  *
- * A direct transfer has a five-second connection budget, so a sender that just
- * closed its tab fails quickly instead of leaving the user staring at a
- * spinner.
+ * The server answers with both routes when both exist; this hook picks. A
+ * direct transfer has a five-second connection budget, so a sender that just
+ * closed its tab costs a short wait before the cloud copy opens instead of
+ * leaving the user staring at a spinner.
  *
  * A file this tab shared is already in memory: downloading it should not ask
  * the signaling server to connect a browser to itself.
  */
 
-export type DownloadPhase = "connecting" | "direct" | "done" | "error";
+export type DownloadPhase =
+  "connecting" | "direct" | "cloud" | "done" | "error";
 
 export type DownloadStatus = {
   itemId: string;
@@ -74,24 +76,42 @@ export function useDownload(): UseDownload {
         const route = await downloadInfo({ token, itemId });
 
         if (route.p2p !== undefined) {
-          update({ phase: "direct", percent: 0, message: null });
+          try {
+            update({ phase: "direct", percent: 0, message: null });
 
-          const peer = await ensurePeer();
-          const received = await receiveFileFromPeer(peer, {
-            peerId: route.p2p.peerId,
-            itemId: item.id,
-            token: route.p2p.token,
-            onProgress: (percent) =>
-              update({ phase: "direct", percent, message: null }),
+            const peer = await ensurePeer();
+            const received = await receiveFileFromPeer(peer, {
+              peerId: route.p2p.peerId,
+              itemId: item.id,
+              token: route.p2p.token,
+              onProgress: (percent) =>
+                update({ phase: "direct", percent, message: null }),
+            });
+
+            saveBlob(received.blob, item.fileName);
+            update({ phase: "done", percent: 100, message: null });
+            return;
+          } catch (directFailure) {
+            // No copy and no direct route means the user has to be told why.
+            if (route.cloud === undefined) {
+              throw directFailure;
+            }
+          }
+        }
+
+        if (route.cloud !== undefined) {
+          update({ phase: "cloud", percent: 0, message: null });
+          openCloudCopy(route.cloud.url);
+          update({
+            phase: "done",
+            percent: 100,
+            message: "Your browser is downloading the cloud copy.",
           });
-
-          saveBlob(received.blob, item.fileName);
-          update({ phase: "done", percent: 100, message: null });
           return;
         }
 
         throw new TransferError(
-          "Nobody is serving this file any more. The sender left.",
+          "Nobody is serving this file any more. The sender left and no cloud copy was kept.",
         );
       } catch (error) {
         // A rejected session starts a re-derivation; the button can be pressed
