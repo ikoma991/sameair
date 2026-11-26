@@ -1,11 +1,11 @@
 "use client";
 
 import { useMutation } from "convex/react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../convex/_generated/api";
 import { setClockOffset } from "@/lib/client/clock";
-import { getPeerId } from "@/lib/client/peer-id";
+import { closePeer, subscribePeer } from "@/lib/client/peer";
 import { HEARTBEAT_INTERVAL_MS } from "@/lib/constants";
 import { useSession } from "./use-session";
 
@@ -16,22 +16,33 @@ import { useSession } from "./use-session";
  * nothing (visible-tab presence only), and the heartbeat deliberately touches
  * no table a board query reads, so an idle board receives no updates.
  *
- * The peer id is registered on every beat: files reserved by this tab carry
- * it, and the sweep treats an item as dead once the peer behind it has no live
- * presence row. It is stable for the life of the tab, so the peer row is
- * written once and only its `online` transition is a write.
+ * The peer id is registered only once the PeerJS socket is actually open:
+ * advertising an id that cannot be reached would invite downloads that fail
+ * after a timeout. It is cleared again when the socket drops, which also ends
+ * this tab's direct-only files.
  *
  * The server echoes `serverTime`; that offset is stored in the shared clock so
  * countdowns stay sane on a device whose clock is wrong. `leave` runs on
  * `pagehide` as a best effort — a tab that dies without it is cleaned up by
  * the cron.
  */
-export function usePresence(peerId: string = getPeerId()) {
+export function usePresence() {
   const { status, token, identity, handleError } = useSession();
   const heartbeat = useMutation(api.presence.heartbeat);
   const leave = useMutation(api.presence.leave);
 
   const inFlightRef = useRef(false);
+  const [peerId, setPeerId] = useState<string | null>(null);
+
+  // The socket opens on demand (first upload), not on page load. A tab that
+  // only reads notes never contacts the signaling server.
+  useEffect(
+    () =>
+      subscribePeer((state) => {
+        setPeerId(state.status === "open" ? state.id : null);
+      }),
+    [],
+  );
 
   const beat = useCallback(async () => {
     if (
@@ -52,7 +63,7 @@ export function usePresence(peerId: string = getPeerId()) {
         deviceId: identity.deviceId,
         tabId: identity.tabId,
         label: identity.label,
-        peerId,
+        ...(peerId === null ? {} : { peerId }),
       });
 
       // Shared with every countdown; not React state, so an offset change
@@ -66,6 +77,21 @@ export function usePresence(peerId: string = getPeerId()) {
       inFlightRef.current = false;
     }
   }, [status, token, identity, peerId, heartbeat, handleError]);
+
+  // The socket opens between beats, so waiting for the next tick would leave
+  // this tab's freshly shared files unreachable for up to a quarter minute:
+  // `peerIsServing` needs the presence row to carry the peer id. Beat as soon
+  // as the id appears (and when it goes away, so the peer is retired at once).
+  const previousPeerRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (previousPeerRef.current === peerId) {
+      return;
+    }
+
+    previousPeerRef.current = peerId;
+    void beat();
+  }, [peerId, beat]);
 
   useEffect(() => {
     if (status !== "ready" || token === null || identity === null) {
@@ -125,6 +151,10 @@ export function usePresence(peerId: string = getPeerId()) {
         deviceId: identity.deviceId,
         tabId: identity.tabId,
       }).catch(() => undefined);
+
+      // No file can be served once this tab is gone; releasing the signaling
+      // socket immediately is tidier than waiting for the browser to reap it.
+      closePeer();
     };
 
     window.addEventListener("pagehide", onPageHide);

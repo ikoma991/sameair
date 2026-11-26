@@ -70,6 +70,16 @@ export function hasCloudStorage(): boolean {
 }
 
 /**
+ * True when the deployment can mint a transfer token.
+ *
+ * Read without throwing for the same reason as `hasCloudStorage`: the answer
+ * decides whether a direct share can be offered, not whether the app works.
+ */
+export function hasP2pTokenSecret(): boolean {
+  return getConvexEnv().p2pTokenSecret !== null;
+}
+
+/**
  * All five variables or none. A half-configured bucket would sign URLs for the
  * wrong account, which fails as an opaque 403 halfway through an upload.
  */

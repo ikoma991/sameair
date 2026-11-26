@@ -136,6 +136,8 @@ async function ledger(t: TestConvex) {
 
 beforeEach(() => {
   process.env.SESSION_SECRET = SECRET;
+  // Direct shares need a transfer secret to mint a per-item token.
+  process.env.P2P_TOKEN_SECRET = "p".repeat(32);
   resetConvexEnv();
 });
 

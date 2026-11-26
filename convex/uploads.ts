@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { action, mutation, query } from "./_generated/server";
-import { hasCloudStorage } from "./lib/env";
+import { hasCloudStorage, hasP2pTokenSecret } from "./lib/env";
 import { fail as failWith } from "./lib/errors";
 import { MAX_FILE_BYTES, PRESIGN_PUT_TTL_SECONDS } from "./lib/limits";
 import { mintP2pToken } from "./lib/p2pToken";
@@ -86,6 +86,16 @@ export const start = action({
       failWith(
         "VALIDATION",
         "Cloud copies aren't configured on this server. Uncheck \u201cKeep for 1 hour\u201d to share directly.",
+      );
+    }
+
+    // A direct item is only useful if its sender can prove who may fetch it,
+    // and that proof is the token minted below. Without the secret the row
+    // would be visible and undownloadable, so refuse it up front instead.
+    if (!args.keepInCloud && !hasP2pTokenSecret()) {
+      failWith(
+        "VALIDATION",
+        "Direct sharing isn't configured on this server. Check \u201cKeep for 1 hour\u201d to keep a cloud copy.",
       );
     }
 

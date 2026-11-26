@@ -20,8 +20,11 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/hooks/use-session";
+import { getShare } from "@/lib/client/share";
 import { toErrorMessage } from "@/lib/shared/errors";
 import { formatAge, formatBytes, formatCountdown } from "@/lib/shared/format";
+
+import { DownloadButton } from "./download-button";
 
 export type FileCardProps = {
   id: string;
@@ -32,6 +35,8 @@ export type FileCardProps = {
   ready: boolean;
   author: string;
   isOwn: boolean;
+  /** True while the sender's peer is live, so a direct fetch is possible. */
+  senderOnline: boolean;
   createdAt: number;
   expiresAt?: number;
   /** Shared ticking clock, so every card counts down from one instant. */
@@ -54,6 +59,7 @@ export function FileCard({
   ready,
   author,
   isOwn,
+  senderOnline,
   createdAt,
   expiresAt,
   now,
@@ -64,7 +70,19 @@ export function FileCard({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const badge = describeState({ storage, b2State, ready });
+  const badge = describeState({ storage, b2State, ready, senderOnline });
+
+  // This tab may be holding the only copy of a direct file, which is a route
+  // even when `board.devices` has not caught up yet. `isOwn` is not enough: a
+  // reloaded tab still shares the device id but no longer has the `File`.
+  const localShare = getShare(id) !== undefined;
+
+  // A direct file dies with its sender's tab, so there is nothing to offer
+  // once the peer is gone.
+  const canDownload = ready && (localShare || senderOnline);
+  const disabledReason = !ready
+    ? "This file is still being prepared."
+    : "The sender is offline.";
 
   async function onDelete() {
     if (token === null) {
@@ -113,47 +131,58 @@ export function FileCard({
         <Badge variant={badge.variant}>{badge.label}</Badge>
       </div>
 
-      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span>{badge.detail(now, expiresAt)}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-muted-foreground text-[11px]">
+          {badge.detail(now, expiresAt)}
+        </span>
 
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Delete ${fileName}`}
-            >
-              <Trash2 aria-hidden />
-            </Button>
-          </AlertDialogTrigger>
+        <div className="flex items-center gap-1">
+          <DownloadButton
+            itemId={id}
+            fileName={fileName}
+            enabled={canDownload}
+            disabledReason={disabledReason}
+          />
 
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete this file?</AlertDialogTitle>
-              <AlertDialogDescription>
-                It disappears for everyone on this network immediately
-                {storage === "cloud"
-                  ? ", and any cloud copy is deleted."
-                  : "."}{" "}
-                This can&apos;t be undone.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                disabled={pending}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void onDelete();
-                }}
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Delete ${fileName}`}
               >
-                {pending ? "Deleting…" : "Delete"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+                <Trash2 aria-hidden />
+              </Button>
+            </AlertDialogTrigger>
+
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete this file?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  It disappears for everyone on this network immediately
+                  {storage === "cloud"
+                    ? ", and any cloud copy is deleted."
+                    : "."}{" "}
+                  This can&apos;t be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={pending}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void onDelete();
+                  }}
+                >
+                  {pending ? "Deleting…" : "Delete"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
       </div>
 
       {error ? (
@@ -171,6 +200,7 @@ function describeState(item: {
   storage: "p2p" | "cloud";
   b2State?: "none" | "pending" | "ready" | "failed";
   ready: boolean;
+  senderOnline: boolean;
 }): {
   label: string;
   variant: BadgeVariant;
@@ -182,7 +212,10 @@ function describeState(item: {
     return {
       label: "Uploading",
       variant: "secondary",
-      detail: () => "Uploading the cloud copy…",
+      detail: () =>
+        item.senderOnline
+          ? "LAN fast path while the cloud copy uploads"
+          : "Uploading the cloud copy…",
     };
   }
 
@@ -205,6 +238,16 @@ function describeState(item: {
   }
 
   if (item.storage === "p2p") {
+    // The sweep removes a dead direct item within a minute; until then, say
+    // why it cannot be fetched instead of failing on click.
+    if (!item.senderOnline) {
+      return {
+        label: "Sender offline",
+        variant: "destructive",
+        detail: () => "No cloud copy was kept",
+      };
+    }
+
     return {
       label: "LAN only",
       variant: "outline",
@@ -215,9 +258,13 @@ function describeState(item: {
   return {
     label: "Kept",
     variant: "default",
-    detail: (now, expiresAt) =>
-      expiresAt === undefined
-        ? "Cloud copy available"
-        : `${formatCountdown(expiresAt - now)} left`,
+    detail: (now, expiresAt) => {
+      const left =
+        expiresAt === undefined
+          ? "Cloud copy available"
+          : `${formatCountdown(expiresAt - now)} left`;
+
+      return item.senderOnline ? `LAN fast path · ${left}` : left;
+    },
   };
 }

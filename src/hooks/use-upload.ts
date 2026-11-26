@@ -5,7 +5,8 @@ import { useCallback, useRef, useState } from "react";
 
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { getPeerId } from "@/lib/client/peer-id";
+import { ensurePeer } from "@/lib/client/peer";
+import { registerShare, unregisterShare } from "@/lib/client/share";
 import {
   UploadCanceledError,
   percentOf,
@@ -68,6 +69,7 @@ export function useUpload(filesInUse: number): UseUpload {
   const ready = useMutation(api.uploads.ready);
   const fail = useMutation(api.uploads.fail);
   const remove = useMutation(api.items.remove);
+  const heartbeat = useMutation(api.presence.heartbeat);
 
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const [sharing, setSharing] = useState(false);
@@ -169,7 +171,29 @@ export function useUpload(filesInUse: number): UseUpload {
       return;
     }
 
-    const peerId = getPeerId();
+    // A direct share is served by this tab, so the signaling socket must be
+    // open before the reservation exists: a row that nothing can connect to
+    // would sit on the board as "LAN only" until the sweep deleted it.
+    let peerId: string | null = null;
+
+    try {
+      peerId = (await ensurePeer()).id;
+
+      // Register the peer before the row: `downloadInfo` only offers the direct
+      // route once this tab's presence row carries the id, so a reservation
+      // made first would look offline to every other device until the next beat.
+      // Failure here is not fatal — the reservation still makes sense once the
+      // heartbeat lands — so a transient error is ignored.
+      await heartbeat({
+        token,
+        deviceId: identity.deviceId,
+        tabId: identity.tabId,
+        peerId,
+      }).catch(() => undefined);
+    } catch {
+      peerId = null;
+    }
+
     const batch = staged;
 
     cancelledRef.current = false;
@@ -184,10 +208,16 @@ export function useUpload(filesInUse: number): UseUpload {
       let itemId: Id<"items"> | null = null;
 
       try {
+        if (!entry.keepInCloud && peerId === null) {
+          throw new Error(
+            "Direct sharing isn't available right now. Try again, or keep a cloud copy.",
+          );
+        }
+
         const reservation = await start({
           token,
           deviceId: identity.deviceId,
-          peerId,
+          ...(peerId === null ? {} : { peerId }),
           fileName: entry.file.name,
           mimeType: entry.file.type,
           size: entry.file.size,
@@ -196,11 +226,24 @@ export function useUpload(filesInUse: number): UseUpload {
 
         itemId = reservation.itemId;
 
-        if (reservation.mode === "p2p") {
-          // The listener is registered as soon as the reservation comes back;
-          // until then other devices see the row with Download disabled.
-          await ready({ token, itemId: reservation.itemId });
-        } else {
+        // The sender keeps the only copy of a direct file; registering it is
+        // what makes the reservation real. Until `ready` lands, other devices
+        // see the row with Download disabled.
+        if (reservation.p2pToken !== undefined) {
+          registerShare(itemId, {
+            file: entry.file,
+            fileName: entry.file.name,
+            mimeType: entry.file.type || "application/octet-stream",
+            token: reservation.p2pToken,
+            registeredAt: Date.now(),
+          });
+        }
+
+        // A cloud copy can already be fetched over the LAN while its upload
+        // runs, so readiness does not wait for the bucket.
+        await ready({ token, itemId });
+
+        if (reservation.mode === "cloud") {
           if (reservation.upload === undefined) {
             throw new Error("The cloud copy couldn't be prepared.");
           }
@@ -222,12 +265,19 @@ export function useUpload(filesInUse: number): UseUpload {
 
           abortRef.current = null;
 
-          const verified = await complete({
-            token,
-            itemId: reservation.itemId,
-          });
+          const verified = await complete({ token, itemId });
 
           if (!verified.ok) {
+            // The row was deleted (by this user, another device, or the sweep)
+            // while the bytes were in flight; nothing is left to show.
+            if (verified.code === "GONE") {
+              unregisterShare(itemId);
+              setStaged((current) =>
+                current.filter((row) => row.key !== entry.key),
+              );
+              continue;
+            }
+
             throw new Error(verified.warning ?? "The cloud copy failed.");
           }
         }
@@ -244,6 +294,7 @@ export function useUpload(filesInUse: number): UseUpload {
           // Cancel means "stop and clean up": the reservation must not hold a
           // slot or a share of the cloud ledger.
           if (itemId !== null) {
+            unregisterShare(itemId);
             await remove({ token, itemId }).catch(() => undefined);
           }
 
@@ -278,6 +329,16 @@ export function useUpload(filesInUse: number): UseUpload {
           }
         }
 
+        // A direct item has nothing to fall back to, so a failure after the
+        // reservation removes it instead of leaving a dead slot until timeout.
+        if (itemId !== null) {
+          unregisterShare(itemId);
+
+          if (!entry.keepInCloud) {
+            await remove({ token, itemId }).catch(() => undefined);
+          }
+        }
+
         const message = describeFailure(error);
 
         setStaged((current) =>
@@ -303,6 +364,7 @@ export function useUpload(filesInUse: number): UseUpload {
     complete,
     fail,
     remove,
+    heartbeat,
     handleError,
   ]);
 

@@ -97,7 +97,12 @@ export const downloadTarget = internalQuery({
 
     // A direct item is only downloadable while its sender is actually there;
     // a cloud copy is only downloadable while it exists and has not expired.
+    // Expiry also ends the direct route: the countdown the user was shown is
+    // the contract, even if the sender's tab is still open.
+    const expired = item.expiresAt !== undefined && item.expiresAt <= args.now;
+
     const peerServing =
+      !expired &&
       item.peerId !== undefined &&
       (await peerIsServing(ctx, space._id, item.peerId, args.now));
 

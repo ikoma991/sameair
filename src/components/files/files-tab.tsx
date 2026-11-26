@@ -3,7 +3,7 @@
 import { cn } from "cn";
 import { useQuery } from "convex/react";
 import { Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { useBoard } from "@/hooks/use-board";
 import { useNow } from "@/hooks/use-now";
 import { useSession } from "@/hooks/use-session";
 import { useUpload } from "@/hooks/use-upload";
+import { pruneShares } from "@/lib/client/share";
 import { MAX_FILES_PER_SPACE, MAX_FILE_BYTES } from "@/lib/constants";
 import { formatBytes } from "@/lib/shared/format";
 
@@ -43,6 +44,12 @@ export function FilesTab() {
     (devices?.devices ?? []).map((device) => [device.deviceId, device.label]),
   );
 
+  // Only online peers are returned, so a missing id means "nobody to connect
+  // to" — the same answer as an explicitly offline peer.
+  const onlinePeers = new Set(
+    (devices?.peers ?? []).map((peer) => peer.peerId),
+  );
+
   // Expired cloud copies are hidden the moment their countdown ends; the cron
   // removes the row within a minute and frees the slot.
   const files = (items?.items ?? [])
@@ -53,6 +60,16 @@ export function FilesTab() {
         : [],
     )
     .reverse();
+
+  // Every file this tab shared is held in memory so it can be served. Once a
+  // row leaves the board — deleted, expired, or removed by another device —
+  // its `File` should stop occupying memory. A joined key keeps this effect
+  // from running on every render.
+  const liveIds = files.map((file) => file.id).join(",");
+
+  useEffect(() => {
+    pruneShares(new Set(liveIds.length === 0 ? [] : liveIds.split(",")));
+  }, [liveIds]);
 
   const {
     staged,
@@ -194,6 +211,9 @@ export function FilesTab() {
                 ready={file.ready}
                 author={labels.get(file.deviceId) ?? "Another device"}
                 isOwn={file.deviceId === identity?.deviceId}
+                senderOnline={
+                  file.peerId !== undefined && onlinePeers.has(file.peerId)
+                }
                 createdAt={file.createdAt}
                 expiresAt={file.expiresAt}
                 now={now}
