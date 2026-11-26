@@ -11,6 +11,8 @@ import {
 import { mutation } from "./_generated/server";
 import { getConvexEnv } from "./lib/env";
 import { fail } from "./lib/errors";
+import { RATE_LIMITS } from "./lib/limits";
+import { consumeRateLimit } from "./lib/rateLimit";
 import { verifyTokenOrFail } from "./lib/token";
 
 /**
@@ -62,6 +64,15 @@ export const join = mutation({
     }
 
     const now = Date.now();
+
+    // Anti-abuse only: a caller can rotate `deviceId`, and the token is what
+    // bounds it to one network. The counter is checked before any write, so a
+    // rejected join leaves no space half-created.
+    await consumeRateLimit(
+      ctx,
+      `session.join:${args.deviceId}`,
+      RATE_LIMITS.sessionJoin,
+    );
 
     // The token's key is the space identity; `name` is cosmetic and derived
     // deterministically from it, so an existing space is never renamed.

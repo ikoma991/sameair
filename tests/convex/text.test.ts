@@ -8,6 +8,7 @@ import schema from "../../convex/schema";
 import {
   MAX_TEXT_BYTES,
   MAX_TEXT_NOTES,
+  RATE_LIMITS,
   TEXT_TTL_MS,
 } from "../../src/lib/shared/limits";
 import { createSessionToken } from "../../src/lib/shared/token";
@@ -75,6 +76,25 @@ beforeEach(() => {
   process.env.SESSION_SECRET = SECRET;
   resetConvexEnv();
 });
+
+async function clearNoteQuota(
+  t: TestConvex,
+  spaceId: Id<"spaces">,
+  deviceId: string = DEVICE_ID,
+) {
+  await t.run(async (ctx) => {
+    const row = await ctx.db
+      .query("rateLimits")
+      .withIndex("by_key", (q) =>
+        q.eq("key", `text.create:${spaceId}:${deviceId}`),
+      )
+      .unique();
+
+    if (row) {
+      await ctx.db.delete(row._id);
+    }
+  });
+}
 
 describe("text.create", () => {
   it("creates a ready note with a one-hour expiry", async () => {
@@ -151,11 +171,14 @@ describe("text.create", () => {
 
   it("allows 20 active notes and rejects the 21st", async () => {
     const t = newSpace();
-    const { token } = await join(t);
+    const { token, spaceId } = await join(t);
 
     for (let index = 0; index < MAX_TEXT_NOTES; index += 1) {
       await createNote(t, token, `note ${index}`);
     }
+
+    // Let the one-minute quota roll over: the note cap is what is under test.
+    await clearNoteQuota(t, spaceId);
 
     await expect(createNote(t, token, "one too many")).rejects.toMatchObject({
       data: { code: "TOO_MANY_NOTES" },
@@ -231,7 +254,11 @@ describe("text notes on the board", () => {
 
 describe("items.remove", () => {
   async function remove(t: TestConvex, token: string, itemId: Id<"items">) {
-    return t.mutation(api.items.remove, { token, itemId });
+    return t.mutation(api.items.remove, {
+      token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
   }
 
   it("lets another device in the space delete a note", async () => {
@@ -297,7 +324,7 @@ describe("items.remove", () => {
 
   it("frees a note slot immediately", async () => {
     const t = newSpace();
-    const { token } = await join(t);
+    const { token, spaceId } = await join(t);
 
     for (let index = 0; index < MAX_TEXT_NOTES; index += 1) {
       await createNote(t, token, `note ${index}`);
@@ -308,8 +335,64 @@ describe("items.remove", () => {
 
     await remove(t, token, oldest);
 
+    // Let the one-minute quota roll over: the freed slot is what is under test.
+    await clearNoteQuota(t, spaceId);
+
     await expect(createNote(t, token, "there was room")).resolves.toBeTruthy();
     expect(await items(t)).toHaveLength(MAX_TEXT_NOTES);
+  });
+});
+
+describe("rate limits", () => {
+  /**
+   * Seed the counter instead of making twenty notes: the note cap is also
+   * twenty, so a loop would fail with TOO_MANY_NOTES before the quota did.
+   */
+  async function spendWindow(
+    t: TestConvex,
+    key: string,
+    policy: { limit: number },
+  ) {
+    await t.run(async (ctx) => {
+      await ctx.db.insert("rateLimits", {
+        key,
+        windowStart: Date.now(),
+        count: policy.limit,
+      });
+    });
+  }
+
+  it("refuses a note once the device has spent its window", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await spendWindow(
+      t,
+      `text.create:${spaceId}:${DEVICE_ID}`,
+      RATE_LIMITS.textCreate,
+    );
+
+    await expect(createNote(t, token, "one too many")).rejects.toMatchObject({
+      data: { code: "RATE_LIMITED" },
+    });
+    expect(await items(t)).toHaveLength(0);
+  });
+
+  it("refuses a delete once the device has spent its window", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+    const { itemId } = await createNote(t, token, "keep me");
+
+    await spendWindow(
+      t,
+      `items.remove:${spaceId}:${DEVICE_ID}`,
+      RATE_LIMITS.itemsRemove,
+    );
+
+    await expect(
+      t.mutation(api.items.remove, { token, deviceId: DEVICE_ID, itemId }),
+    ).rejects.toMatchObject({ data: { code: "RATE_LIMITED" } });
+    expect(await items(t)).toHaveLength(1);
   });
 });
 
@@ -384,6 +467,8 @@ describe("cleanup.sweep", () => {
       removed: 0,
       abandoned: 0,
       stalePresence: 0,
+      idleSpaces: 0,
+      staleRateLimits: 0,
       ledgerReconciled: false,
     });
   });

@@ -52,7 +52,7 @@ export function TextCard({
   expiresAt,
   now,
 }: TextCardProps) {
-  const { token, handleError } = useSession();
+  const { token, identity, handleError } = useSession();
   const remove = useMutation(api.items.remove);
 
   const [copied, setCopied] = useState(false);
@@ -67,7 +67,7 @@ export function TextCard({
   }
 
   async function onDelete() {
-    if (token === null) {
+    if (token === null || identity === null) {
       return;
     }
 
@@ -77,7 +77,11 @@ export function TextCard({
     try {
       // The board query hands back a plain string; it is a Convex id by
       // construction, and the server re-checks ownership by space anyway.
-      await remove({ token, itemId: id as Id<"items"> });
+      await remove({
+        token,
+        deviceId: identity.deviceId,
+        itemId: id as Id<"items">,
+      });
     } catch (caught) {
       if (!handleError(caught)) {
         setError(toErrorMessage(caught));

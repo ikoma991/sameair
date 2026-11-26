@@ -64,7 +64,7 @@ export function FileCard({
   expiresAt,
   now,
 }: FileCardProps) {
-  const { token, handleError } = useSession();
+  const { token, identity, handleError } = useSession();
   const remove = useMutation(api.items.remove);
 
   const [pending, setPending] = useState(false);
@@ -87,7 +87,7 @@ export function FileCard({
     : "The sender is offline and no cloud copy was kept.";
 
   async function onDelete() {
-    if (token === null) {
+    if (token === null || identity === null) {
       return;
     }
 
@@ -95,7 +95,11 @@ export function FileCard({
     setError(null);
 
     try {
-      await remove({ token, itemId: id as Id<"items"> });
+      await remove({
+        token,
+        deviceId: identity.deviceId,
+        itemId: id as Id<"items">,
+      });
     } catch (caught) {
       if (!handleError(caught)) {
         setError(toErrorMessage(caught));

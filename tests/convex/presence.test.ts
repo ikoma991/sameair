@@ -5,7 +5,12 @@ import { api, internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { resetConvexEnv } from "../../convex/lib/env";
 import schema from "../../convex/schema";
-import { DEVICE_OFFLINE_MS } from "../../src/lib/shared/limits";
+import {
+  DEVICE_OFFLINE_MS,
+  RATE_LIMITS,
+  STALE_SPACE_MS,
+  TEXT_TTL_MS,
+} from "../../src/lib/shared/limits";
 import { createSessionToken } from "../../src/lib/shared/token";
 
 const modules = import.meta.glob("../../convex/**/*.ts");
@@ -533,5 +538,153 @@ describe("cleanup.sweep for silent deaths", () => {
 
     expect(await presenceRows(t)).toHaveLength(1);
     expect((await devices(t))[0]!.online).toBe(true);
+  });
+});
+
+describe("presence.heartbeat sweep", () => {
+  it("drops a note that expired before this beat", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+    const now = Date.now();
+
+    await t.run(async (ctx) =>
+      ctx.db.insert("items", {
+        spaceId,
+        kind: "text",
+        storage: "text",
+        textBody: "gone soon",
+        sizeBytes: 9,
+        b2State: "none",
+        deviceId: DEVICE_ID,
+        ready: true,
+        createdAt: now - TEXT_TTL_MS - 1,
+        expiresAt: now - 1,
+      }),
+    );
+
+    await beat(t, token);
+
+    expect(await items(t)).toHaveLength(0);
+  });
+});
+
+describe("cleanup.sweep for idle spaces", () => {
+  async function ageActivity(t: TestConvex) {
+    const idleAt = Date.now() - STALE_SPACE_MS - 1;
+
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("spaceActivity").collect()) {
+        await ctx.db.patch(row._id, { lastActiveAt: idleAt });
+      }
+    });
+  }
+
+  async function spaces(t: TestConvex) {
+    return t.run(async (ctx) => ctx.db.query("spaces").collect());
+  }
+
+  async function activityRows(t: TestConvex) {
+    return t.run(async (ctx) => ctx.db.query("spaceActivity").collect());
+  }
+
+  async function silenceAll(t: TestConvex) {
+    const staleAt = Date.now() - DEVICE_OFFLINE_MS - 1;
+
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("presence").collect()) {
+        await ctx.db.patch(row._id, { lastSeenAt: staleAt });
+      }
+    });
+  }
+
+  it("deletes a day-old space whose last tab and items are gone", async () => {
+    const t = newSpace();
+    const { token } = await join(t);
+
+    await beat(t, token);
+    await silenceAll(t);
+    await ageActivity(t);
+
+    const result = await t.mutation(internal.cleanup.sweep, {});
+
+    expect(result.idleSpaces).toBe(1);
+    expect(await spaces(t)).toHaveLength(0);
+    expect(await activityRows(t)).toHaveLength(0);
+    expect(await devices(t)).toHaveLength(0);
+    expect(await presenceRows(t)).toHaveLength(0);
+  });
+
+  it("keeps a day-old space that still holds an item", async () => {
+    const t = newSpace();
+    const { spaceId } = await join(t);
+    const now = Date.now();
+
+    await t.run(async (ctx) =>
+      ctx.db.insert("items", {
+        spaceId,
+        kind: "text",
+        storage: "text",
+        textBody: "still wanted",
+        sizeBytes: 12,
+        b2State: "none",
+        deviceId: DEVICE_ID,
+        ready: true,
+        createdAt: now,
+        expiresAt: now + TEXT_TTL_MS,
+      }),
+    );
+
+    await silenceAll(t);
+    await ageActivity(t);
+
+    const result = await t.mutation(internal.cleanup.sweep, {});
+
+    expect(result.idleSpaces).toBe(0);
+    expect(await spaces(t)).toHaveLength(1);
+    expect(await items(t)).toHaveLength(1);
+  });
+
+  it("keeps a day-old space while a tab is still beating", async () => {
+    const t = newSpace();
+    const { token } = await join(t);
+
+    await beat(t, token);
+    await ageActivity(t);
+
+    const result = await t.mutation(internal.cleanup.sweep, {});
+
+    expect(result.idleSpaces).toBe(0);
+    expect(await spaces(t)).toHaveLength(1);
+  });
+});
+
+describe("cleanup.sweep for stale rate limits", () => {
+  const LONGEST_WINDOW_MS = Math.max(
+    ...Object.values(RATE_LIMITS).map((policy) => policy.windowMs),
+  );
+
+  it("deletes counters older than every window and keeps fresh ones", async () => {
+    const t = newSpace();
+    await join(t);
+    const now = Date.now();
+
+    const [oldRow, freshRow] = await t.run(async (ctx) => [
+      await ctx.db.insert("rateLimits", {
+        key: "session.join:rotated-device",
+        windowStart: now - LONGEST_WINDOW_MS - 1,
+        count: 5,
+      }),
+      await ctx.db.insert("rateLimits", {
+        key: "session.join:current-device",
+        windowStart: now,
+        count: 1,
+      }),
+    ]);
+
+    const result = await t.mutation(internal.cleanup.sweep, {});
+
+    expect(result.staleRateLimits).toBe(1);
+    expect(await t.run((ctx) => ctx.db.get(oldRow))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get(freshRow))).not.toBeNull();
   });
 });

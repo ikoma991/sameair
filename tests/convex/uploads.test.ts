@@ -248,7 +248,11 @@ describe("uploads.start (direct)", () => {
     const laptop = await join(t, { peerId: PEER_ID });
     const { itemId } = await start(t, { token: laptop.token });
 
-    await t.mutation(api.items.remove, { token: laptop.token, itemId });
+    await t.mutation(api.items.remove, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
 
     await expect(
       t.mutation(api.uploads.ready, { token: laptop.token, itemId }),
@@ -294,6 +298,7 @@ describe("uploads.start (direct)", () => {
 
     await t.mutation(api.items.remove, {
       token: laptop.token,
+      deviceId: DEVICE_ID,
       itemId: third.itemId,
     });
 
@@ -396,7 +401,11 @@ describe("uploads.start (direct)", () => {
       });
 
       // Free the slot so the limit, not the file cap, is what trips.
-      await t.mutation(api.items.remove, { token: laptop.token, itemId });
+      await t.mutation(api.items.remove, {
+        token: laptop.token,
+        deviceId: DEVICE_ID,
+        itemId,
+      });
     }
 
     await expect(start(t, { token: laptop.token })).rejects.toMatchObject({
@@ -441,7 +450,11 @@ describe("cloud reservations", () => {
       cloudCount: 1,
     });
 
-    await t.mutation(api.items.remove, { token: laptop.token, itemId });
+    await t.mutation(api.items.remove, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
 
     expect(await ledger(t)).toMatchObject({ cloudBytes: 0, cloudCount: 0 });
     expect(await files(t)).toHaveLength(0);

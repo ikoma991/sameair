@@ -86,7 +86,9 @@ export default defineSchema({
     key: v.string(),
     windowStart: v.number(),
     count: v.number(),
-  }).index("by_key", ["key"]),
+  })
+    .index("by_key", ["key"])
+    .index("by_window_start", ["windowStart"]),
 
   // Single-document ledger for the global cloud cap. Key "global".
   // `cloudBytes` counts reserved and ready cloud items, not P2P items.

@@ -409,7 +409,11 @@ describe("uploads.complete", () => {
 
     const { itemId } = await start(t, { token: laptop.token });
 
-    await t.mutation(api.items.remove, { token: laptop.token, itemId });
+    await t.mutation(api.items.remove, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
 
     await expect(
       t.action(api.uploads.complete, { token: laptop.token, itemId }),
@@ -607,7 +611,11 @@ describe("object lifecycle", () => {
     storeObject(fake, key, 12 * MB);
     await t.action(api.uploads.complete, { token: laptop.token, itemId });
 
-    await t.mutation(api.items.remove, { token: laptop.token, itemId });
+    await t.mutation(api.items.remove, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
     await drainScheduled(t);
 
     expect(fake.removes).toEqual([key]);
@@ -688,7 +696,11 @@ describe("object lifecycle", () => {
       keepInCloud: false,
     });
 
-    await t.mutation(api.items.remove, { token: laptop.token, itemId });
+    await t.mutation(api.items.remove, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
     await drainScheduled(t);
 
     expect(fake.removes).toEqual([]);

@@ -295,7 +295,9 @@ export function useUpload(filesInUse: number): UseUpload {
           // slot or a share of the cloud ledger.
           if (itemId !== null) {
             unregisterShare(itemId);
-            await remove({ token, itemId }).catch(() => undefined);
+            await remove({ token, deviceId: identity.deviceId, itemId }).catch(
+              () => undefined,
+            );
           }
 
           setStaged((current) =>
@@ -335,7 +337,9 @@ export function useUpload(filesInUse: number): UseUpload {
           unregisterShare(itemId);
 
           if (!entry.keepInCloud) {
-            await remove({ token, itemId }).catch(() => undefined);
+            await remove({ token, deviceId: identity.deviceId, itemId }).catch(
+              () => undefined,
+            );
           }
         }
 

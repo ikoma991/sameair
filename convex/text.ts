@@ -5,7 +5,13 @@ import { isValidDeviceId } from "../src/lib/shared/ids";
 
 import { mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
-import { MAX_TEXT_BYTES, MAX_TEXT_NOTES, TEXT_TTL_MS } from "./lib/limits";
+import {
+  MAX_TEXT_BYTES,
+  MAX_TEXT_NOTES,
+  RATE_LIMITS,
+  TEXT_TTL_MS,
+} from "./lib/limits";
+import { consumeRateLimit } from "./lib/rateLimit";
 import { requireSpace } from "./lib/space";
 
 /**
@@ -60,6 +66,14 @@ export const create = mutation({
     }
 
     const now = Date.now();
+
+    // Checked after the byte limit so a rejected oversized note does not spend
+    // the caller's quota, which is also how `uploads.start` treats a bad file.
+    await consumeRateLimit(
+      ctx,
+      `text.create:${space._id}:${args.deviceId}`,
+      RATE_LIMITS.textCreate,
+    );
 
     const notes = await ctx.db
       .query("items")

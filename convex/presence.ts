@@ -10,6 +10,7 @@ import { mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
 import { markDeviceOfflineIfIdle, markPeerOffline } from "./lib/liveness";
 import { requireSpace } from "./lib/space";
+import { sweepSpaceItems } from "./lib/spaceSweep";
 
 /**
  * Tab liveness.
@@ -170,6 +171,13 @@ export const heartbeat = mutation({
         createdAt: now,
       });
     }
+
+    // The minute cron is the backstop, but a heartbeat is the moment the
+    // space's own liveness is freshest — and a sender that just came back
+    // should not have its slot held by its own stale row. Cheap: a space holds
+    // at most five files and twenty notes, and nothing is written unless
+    // something is actually dead.
+    await sweepSpaceItems(ctx, spaceId, now);
 
     return { serverTime: now };
   },

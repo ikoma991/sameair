@@ -1,8 +1,12 @@
 import { v } from "convex/values";
 
+import { isValidDeviceId } from "../src/lib/shared/ids";
+
 import { internal } from "./_generated/api";
 import { internalQuery, mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
+import { RATE_LIMITS } from "./lib/limits";
+import { consumeRateLimit } from "./lib/rateLimit";
 import { requireSpace } from "./lib/space";
 import { peerIsServing } from "./lib/spaceSweep";
 import { holdsCloudReservation, releaseCloudBytes } from "./lib/usage";
@@ -26,11 +30,24 @@ import { holdsCloudReservation, releaseCloudBytes } from "./lib/usage";
 export const remove = mutation({
   args: {
     token: v.string(),
+    deviceId: v.string(),
     itemId: v.id("items"),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { space } = await requireSpace(ctx, args.token);
+
+    if (!isValidDeviceId(args.deviceId)) {
+      fail("VALIDATION", "deviceId must be a UUID.");
+    }
+
+    // Per device, like the other mutating endpoints. The space is in the key
+    // so two networks cannot spend each other's quota.
+    await consumeRateLimit(
+      ctx,
+      `items.remove:${space._id}:${args.deviceId}`,
+      RATE_LIMITS.itemsRemove,
+    );
 
     const item = await ctx.db.get(args.itemId);
 

@@ -5,6 +5,7 @@ import { api } from "../../convex/_generated/api";
 import { getConvexEnv, resetConvexEnv } from "../../convex/lib/env";
 import { requireSpace } from "../../convex/lib/space";
 import schema from "../../convex/schema";
+import { RATE_LIMITS } from "../../src/lib/shared/limits";
 import { createSessionToken } from "../../src/lib/shared/token";
 
 /**
@@ -264,10 +265,13 @@ describe("session.join", () => {
   it("rejects a forged token without creating anything", async () => {
     const t = newSpace();
 
-    await expectCode(
-      join(t, { token: tokenFor("laptop").replace(/.$/, "A") }),
-      "UNAUTHORIZED",
-    );
+    // Flip the first signature character: every bit of it maps to the first
+    // byte, unlike the last one, whose low bits are base64 padding.
+    const parts = tokenFor("laptop").split(".");
+    const signature = parts[2]!;
+    parts[2] = `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`;
+
+    await expectCode(join(t, { token: parts.join(".") }), "UNAUTHORIZED");
 
     expect((await tables(t)).spaces).toHaveLength(0);
   });
@@ -286,6 +290,24 @@ describe("session.join", () => {
     await expectCode(join(t, overrides), "VALIDATION");
 
     expect((await tables(t)).spaces).toHaveLength(0);
+  });
+});
+
+describe("session.join rate limit", () => {
+  it("refuses more joins than one device may make in a minute", async () => {
+    const t = newSpace();
+
+    for (
+      let attempt = 0;
+      attempt < RATE_LIMITS.sessionJoin.limit;
+      attempt += 1
+    ) {
+      await join(t);
+    }
+
+    // The space exists already; the eleventh call is refused before any write.
+    await expectCode(join(t), "RATE_LIMITED");
+    expect((await tables(t)).spaces).toHaveLength(1);
   });
 });
 

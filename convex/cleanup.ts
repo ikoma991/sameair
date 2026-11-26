@@ -1,11 +1,16 @@
 import { v } from "convex/values";
 
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { markDeviceOfflineIfIdle, markPeerOffline } from "./lib/liveness";
-import { DEVICE_OFFLINE_MS, PENDING_UPLOAD_TTL_MS } from "./lib/limits";
+import {
+  DEVICE_OFFLINE_MS,
+  PENDING_UPLOAD_TTL_MS,
+  RATE_LIMITS,
+  STALE_SPACE_MS,
+} from "./lib/limits";
 import {
   currentCloudLedger,
   holdsCloudReservation,
@@ -31,6 +36,11 @@ import { settleFailedUpload } from "./uploadsDb";
  *    slot and a share of the global cloud cap until someone tried to upload
  *    again. It is resolved exactly like a failed upload: kept only if the
  *    sender is still serving it, deleted otherwise.
+ * 4. Leftovers. A network that has been gone for a day is deleted along with
+ *    its devices, peers, and activity row, but only when it has no items and
+ *    no live tab — an empty space is recreated on the next visit. Rate-limit
+ *    counters older than every window are deleted so rotated device ids
+ *    cannot grow the table forever.
  *
  * Every object removal is scheduled, because a mutation cannot make the network
  * call. Scheduling is fire-and-forget, so the row and its object disappear
@@ -42,6 +52,8 @@ export const sweep = internalMutation({
     removed: v.number(),
     abandoned: v.number(),
     stalePresence: v.number(),
+    idleSpaces: v.number(),
+    staleRateLimits: v.number(),
     ledgerReconciled: v.boolean(),
   }),
   handler: async (ctx) => {
@@ -49,10 +61,21 @@ export const sweep = internalMutation({
 
     const removed = await sweepExpiredItems(ctx, now);
     const abandoned = await sweepPendingItems(ctx, now);
+    // Presence is retired before idle spaces are considered: a space with no
+    // items looks abandoned only once its stale tab rows are gone.
     const stalePresence = await sweepStalePresence(ctx, now);
+    const idleSpaces = await sweepIdleSpaces(ctx, now);
+    const staleRateLimits = await sweepStaleRateLimits(ctx, now);
     const ledgerReconciled = await reconcileLedger(ctx);
 
-    return { removed, abandoned, stalePresence, ledgerReconciled };
+    return {
+      removed,
+      abandoned,
+      stalePresence,
+      idleSpaces,
+      staleRateLimits,
+      ledgerReconciled,
+    };
   },
 });
 
@@ -197,6 +220,135 @@ async function sweepStalePresence(
     await ctx.db.delete(row._id);
     await markDeviceOfflineIfIdle(ctx, row.spaceId, row.deviceId, now);
 
+    removed += 1;
+  }
+
+  return removed;
+}
+
+/**
+ * Delete networks that have been idle for a day.
+ *
+ * An empty space is not state worth keeping: the next visit recreates it from
+ * the same derived key, and the cosmetic name is deterministic. Deleting the
+ * children with it keeps device, peer, presence, and activity rows from
+ * accumulating for networks that no longer exist.
+ *
+ * The item check is a read rather than a count, and runs after the presence
+ * sweep so a space whose last tab just died is eligible in the same pass.
+ */
+async function sweepIdleSpaces(ctx: MutationCtx, now: number): Promise<number> {
+  const cutoff = now - STALE_SPACE_MS;
+
+  const idle = await ctx.db
+    .query("spaceActivity")
+    .withIndex("by_last_active", (q) => q.lt("lastActiveAt", cutoff))
+    .collect();
+
+  let removed = 0;
+
+  for (const activity of idle) {
+    // A concurrent join may have refreshed the row since the read.
+    if (activity.lastActiveAt >= cutoff) {
+      continue;
+    }
+
+    const [item, tab] = await Promise.all([
+      ctx.db
+        .query("items")
+        .withIndex("by_space", (q) => q.eq("spaceId", activity.spaceId))
+        .take(1),
+      ctx.db
+        .query("presence")
+        .withIndex("by_space_tab", (q) => q.eq("spaceId", activity.spaceId))
+        .take(1),
+    ]);
+
+    // An item is state someone may still want; a presence row is a tab that
+    // may have beaten between the sweep and this read.
+    if (item.length > 0 || tab.length > 0) {
+      continue;
+    }
+
+    await deleteSpaceRows(ctx, activity.spaceId);
+
+    await ctx.db.delete(activity._id);
+    await ctx.db.delete(activity.spaceId);
+    removed += 1;
+  }
+
+  return removed;
+}
+
+/** Remove every child row of a space. Items are deleted by their own sweeps. */
+async function deleteSpaceRows(
+  ctx: MutationCtx,
+  spaceId: Id<"spaces">,
+): Promise<void> {
+  const [presence, devices, onlinePeers, offlinePeers] = await Promise.all([
+    ctx.db
+      .query("presence")
+      .withIndex("by_space_tab", (q) => q.eq("spaceId", spaceId))
+      .collect(),
+    ctx.db
+      .query("devices")
+      .withIndex("by_space_device", (q) => q.eq("spaceId", spaceId))
+      .collect(),
+    ctx.db
+      .query("peers")
+      .withIndex("by_space_online", (q) =>
+        q.eq("spaceId", spaceId).eq("online", true),
+      )
+      .collect(),
+    ctx.db
+      .query("peers")
+      .withIndex("by_space_online", (q) =>
+        q.eq("spaceId", spaceId).eq("online", false),
+      )
+      .collect(),
+  ]);
+
+  for (const row of [
+    ...presence,
+    ...devices,
+    ...onlinePeers,
+    ...offlinePeers,
+  ]) {
+    await ctx.db.delete(row._id);
+  }
+}
+
+/**
+ * Delete counters that can no longer affect a decision.
+ *
+ * A fixed window is reset the next time its key is used, so a row older than
+ * the longest configured window is already expired. The retention is derived
+ * from `RATE_LIMITS` instead of repeated, so adding a longer window cannot
+ * make this sweep delete live quotas.
+ */
+async function sweepStaleRateLimits(
+  ctx: MutationCtx,
+  now: number,
+): Promise<number> {
+  const retention = Math.max(
+    ...Object.values(RATE_LIMITS).map((policy) => policy.windowMs),
+  );
+
+  const cutoff = now - retention;
+
+  const stale = await ctx.db
+    .query("rateLimits")
+    .withIndex("by_window_start", (q) => q.lt("windowStart", cutoff))
+    .collect();
+
+  let removed = 0;
+
+  for (const row of stale) {
+    if (row.windowStart >= cutoff) {
+      continue;
+    }
+
+    await ctx.db.delete(row._id);
     removed += 1;
   }
 
