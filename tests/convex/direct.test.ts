@@ -81,6 +81,7 @@ async function shareDirect(t: TestConvex, token: string) {
 
   await t.mutation(api.uploads.ready, {
     token,
+    deviceId: SENDER_DEVICE,
     itemId: reservation.itemId,
   });
 

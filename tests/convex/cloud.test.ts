@@ -387,7 +387,11 @@ describe("uploads.complete", () => {
 
     // The sender registered its transfer listener before the PUT finished, so
     // the file is usable even though the cloud copy is not.
-    await t.mutation(api.uploads.ready, { token: laptop.token, itemId });
+    await t.mutation(api.uploads.ready, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
     storeObject(fake, key, 12 * MB - 1);
 
     const result = await t.action(api.uploads.complete, {
@@ -436,7 +440,11 @@ describe("uploads.fail", () => {
     const laptop = await join(t, { peerId: PEER_ID });
 
     const { itemId } = await start(t, { token: laptop.token });
-    await t.mutation(api.uploads.ready, { token: laptop.token, itemId });
+    await t.mutation(api.uploads.ready, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
 
     const result = await t.mutation(api.uploads.fail, {
       token: laptop.token,

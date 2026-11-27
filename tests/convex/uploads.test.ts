@@ -230,7 +230,11 @@ describe("uploads.start (direct)", () => {
     const { itemId } = await start(t, { token: laptop.token });
 
     await expect(
-      t.mutation(api.uploads.ready, { token: laptop.token, itemId }),
+      t.mutation(api.uploads.ready, {
+        token: laptop.token,
+        deviceId: DEVICE_ID,
+        itemId,
+      }),
     ).resolves.toBeNull();
 
     const seen = await board(t, laptop.token);
@@ -239,8 +243,38 @@ describe("uploads.start (direct)", () => {
 
     // Announcing twice is not an error: a reconnect re-registers the listener.
     await expect(
-      t.mutation(api.uploads.ready, { token: laptop.token, itemId }),
+      t.mutation(api.uploads.ready, {
+        token: laptop.token,
+        deviceId: DEVICE_ID,
+        itemId,
+      }),
     ).resolves.toBeNull();
+  });
+
+  it("refuses to prepare a file reserved by another device", async () => {
+    const t = newSpace();
+    const laptop = await join(t, { peerId: PEER_ID });
+    const phone = await join(t, {
+      deviceId: OTHER_DEVICE_ID,
+      tabId: OTHER_TAB_ID,
+      label: "Phone",
+    });
+
+    const { itemId } = await start(t, { token: laptop.token });
+
+    // The phone can see and delete the row, but it does not hold the bytes, so
+    // announcing them ready would only advertise a file nothing could serve.
+    await expect(
+      t.mutation(api.uploads.ready, {
+        token: phone.token,
+        deviceId: OTHER_DEVICE_ID,
+        itemId,
+      }),
+    ).rejects.toMatchObject({ data: { code: "VALIDATION" } });
+
+    const seen = await board(t, laptop.token);
+
+    expect(seen.items[0]).toMatchObject({ id: itemId, ready: false });
   });
 
   it("reports ready as gone after the item was deleted", async () => {
@@ -255,7 +289,11 @@ describe("uploads.start (direct)", () => {
     });
 
     await expect(
-      t.mutation(api.uploads.ready, { token: laptop.token, itemId }),
+      t.mutation(api.uploads.ready, {
+        token: laptop.token,
+        deviceId: DEVICE_ID,
+        itemId,
+      }),
     ).rejects.toMatchObject({ data: { code: "GONE" } });
   });
 

@@ -241,7 +241,7 @@ export function useUpload(filesInUse: number): UseUpload {
 
         // A cloud copy can already be fetched over the LAN while its upload
         // runs, so readiness does not wait for the bucket.
-        await ready({ token, itemId });
+        await ready({ token, deviceId: identity.deviceId, itemId });
 
         if (reservation.mode === "cloud") {
           if (reservation.upload === undefined) {

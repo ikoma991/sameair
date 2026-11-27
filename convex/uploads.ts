@@ -1,5 +1,7 @@
 import { v } from "convex/values";
 
+import { isValidDeviceId } from "../src/lib/shared/ids";
+
 import type { Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { action, mutation, query } from "./_generated/server";
@@ -175,22 +177,39 @@ export const start = action({
  * for a cloud item it means the P2P fast path is live while the upload
  * continues. Until this runs, other devices see the row with Download disabled.
  *
+ * Scoped to the reserving device. Any device in the space can see and delete an
+ * item, but only the sender holds the bytes, so only the sender can declare them
+ * ready — otherwise a peer could announce a file before its listener exists and
+ * every download would fail.
+ *
  * Idempotent, and safe to call after the item was deleted (it returns `GONE`
  * rather than resurrecting a slot).
  */
 export const ready = mutation({
   args: {
     token: v.string(),
+    deviceId: v.string(),
     itemId: v.id("items"),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { space } = await requireSpace(ctx, args.token);
 
+    if (!isValidDeviceId(args.deviceId)) {
+      failWith("VALIDATION", "deviceId must be a UUID.");
+    }
+
     const item = await ctx.db.get(args.itemId);
 
     if (!item || item.spaceId !== space._id) {
       failWith("GONE");
+    }
+
+    if (item.deviceId !== args.deviceId) {
+      failWith(
+        "VALIDATION",
+        "Only the device that reserved this file can prepare it for transfer.",
+      );
     }
 
     if (item.kind !== "file") {
