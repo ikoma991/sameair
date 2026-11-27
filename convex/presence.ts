@@ -8,7 +8,12 @@ import {
 
 import { mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
-import { markDeviceOfflineIfIdle, markPeerOffline } from "./lib/liveness";
+import {
+  markDeviceOfflineIfIdle,
+  markPeerOffline,
+  rehomePeerItems,
+  retirePeer,
+} from "./lib/liveness";
 import { RATE_LIMITS } from "./lib/limits";
 import { allowRateLimit } from "./lib/rateLimit";
 import { requireSpace } from "./lib/space";
@@ -94,7 +99,18 @@ export const heartbeat = mutation({
     // A reconnected PeerJS instance gets a new id; the old one must stop
     // advertising itself before the new one starts.
     if (previousPeerId !== undefined && previousPeerId !== args.peerId) {
-      await markPeerOffline(ctx, spaceId, previousPeerId);
+      if (args.peerId !== undefined) {
+        // Same tab, new signaling identity: the connection handler and the
+        // in-memory file map are per tab, so the files move with it instead of
+        // being deleted because the socket was recreated.
+        await rehomePeerItems(ctx, spaceId, previousPeerId, args.peerId);
+      }
+
+      // The old peer is retired rather than dropped: a signaling socket that
+      // disappeared is usually back within a second or two, and its files must
+      // survive that. If it was just re-homed it serves nothing, and
+      // `retirePeer` deletes the row instead of leaving a tombstone.
+      await retirePeer(ctx, spaceId, previousPeerId, now);
     }
 
     if (presence) {
@@ -129,10 +145,17 @@ export const heartbeat = mutation({
           online?: boolean;
           tabId?: string;
           deviceId?: string;
+          retiredAt?: number;
         } = {};
 
         if (!peer.online) {
           patch.online = true;
+        }
+
+        // Coming back after a drop: cancel the grace window so the peer is
+        // treated as serving again immediately.
+        if (peer.retiredAt !== undefined) {
+          patch.retiredAt = undefined;
         }
 
         if (peer.tabId !== args.tabId) {

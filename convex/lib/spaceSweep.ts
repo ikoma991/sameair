@@ -71,41 +71,102 @@ export async function sweepSpaceItems(
     // A fresh P2P item may not have a peer row yet: the sender registers its
     // peer on the next heartbeat, up to one heartbeat interval after the
     // reservation. The grace period keeps that race from deleting live files.
+    // A peer that just dropped its socket is also still inside its window:
+    // `peerStatus` only answers "gone" once the grace has actually elapsed.
     if (
       item.storage === "p2p" &&
       item.peerId !== undefined &&
       now - item.createdAt > PEER_OFFLINE_MS &&
-      !(await peerIsServing(ctx, spaceId, item.peerId, now))
+      (await peerStatus(ctx, spaceId, item.peerId, now)) === "gone"
     ) {
       await discard(ctx, item);
       result.orphans += 1;
     }
   }
 
+  // After the dead items are gone, a peer retired past its grace that no
+  // longer serves anything is a row nobody will read again.
+  await pruneRetiredPeers(ctx, spaceId, now);
+
   return result;
 }
 
 /**
- * Is the peer that owns this item still there?
+ * Drop peer rows whose grace window has elapsed and which serve nothing.
  *
- * Both flags must agree: `peers.online` is materialized and only flipped by
- * transitions, while the `presence` row carries the timestamp. A tab that was
- * suspended (phone locked, laptop asleep) stops beating but does not send
- * `leave`, so its peer row can still say online for up to a sweep interval.
+ * A retired peer is kept only while it protects a file. Once the orphan sweep
+ * above has removed that file there is nothing left to wait for, and the row
+ * would otherwise linger until the whole space is swept for inactivity.
  */
-export async function peerIsServing(
+async function pruneRetiredPeers(
+  ctx: MutationCtx,
+  spaceId: Id<"spaces">,
+  now: number,
+): Promise<void> {
+  const offline = await ctx.db
+    .query("peers")
+    .withIndex("by_space_online", (q) =>
+      q.eq("spaceId", spaceId).eq("online", false),
+    )
+    .collect();
+
+  for (const peer of offline) {
+    if (
+      peer.retiredAt === undefined ||
+      now - peer.retiredAt < PEER_OFFLINE_MS
+    ) {
+      continue;
+    }
+
+    const items = await ctx.db
+      .query("items")
+      .withIndex("by_peer", (q) => q.eq("peerId", peer.peerId))
+      .collect();
+
+    if (items.some((item) => item.spaceId === spaceId)) {
+      continue;
+    }
+
+    await ctx.db.delete(peer._id);
+  }
+}
+
+/**
+ * How alive a peer is, as far as its files are concerned.
+ *
+ * - `serving`: online and its tab has beaten recently; a download can be routed
+ *   to it.
+ * - `grace`: the socket dropped but the window has not elapsed, so its files
+ *   are kept while PeerJS reconnects.
+ * - `gone`: never registered, retired too long ago, or its tab went silent.
+ *
+ * Both flags must agree for `serving`: `peers.online` is materialized and only
+ * flipped by transitions, while the `presence` row carries the timestamp. A tab
+ * that was suspended (phone locked, laptop asleep) stops beating but does not
+ * send `leave`, so its peer row can still say online until the sweep runs.
+ */
+export type PeerStatus = "serving" | "grace" | "gone";
+
+export async function peerStatus(
   ctx: QueryCtx | MutationCtx,
   spaceId: Id<"spaces">,
   peerId: string,
   now: number,
-): Promise<boolean> {
+): Promise<PeerStatus> {
   const peer = await ctx.db
     .query("peers")
     .withIndex("by_peer", (q) => q.eq("peerId", peerId))
     .unique();
 
-  if (!peer || peer.spaceId !== spaceId || !peer.online) {
-    return false;
+  if (!peer || peer.spaceId !== spaceId) {
+    return "gone";
+  }
+
+  if (!peer.online) {
+    return peer.retiredAt !== undefined &&
+      now - peer.retiredAt < PEER_OFFLINE_MS
+      ? "grace"
+      : "gone";
   }
 
   const tab = await ctx.db
@@ -115,9 +176,21 @@ export async function peerIsServing(
     )
     .unique();
 
-  return (
-    tab !== null && tab !== undefined && now - tab.lastSeenAt < PEER_OFFLINE_MS
-  );
+  return tab !== null &&
+    tab !== undefined &&
+    now - tab.lastSeenAt < PEER_OFFLINE_MS
+    ? "serving"
+    : "gone";
+}
+
+/** Is the peer that owns this item still there? */
+export async function peerIsServing(
+  ctx: QueryCtx | MutationCtx,
+  spaceId: Id<"spaces">,
+  peerId: string,
+  now: number,
+): Promise<boolean> {
+  return (await peerStatus(ctx, spaceId, peerId, now)) === "serving";
 }
 
 /**

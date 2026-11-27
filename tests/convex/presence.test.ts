@@ -7,6 +7,7 @@ import { resetConvexEnv } from "../../convex/lib/env";
 import schema from "../../convex/schema";
 import {
   DEVICE_OFFLINE_MS,
+  PEER_OFFLINE_MS,
   RATE_LIMITS,
   STALE_SPACE_MS,
   TEXT_TTL_MS,
@@ -144,6 +145,19 @@ async function addCloudItem(
   );
 }
 
+/** Push every retired peer's grace window into the past. */
+async function ageRetirement(t: TestConvex) {
+  const past = Date.now() - PEER_OFFLINE_MS - 1;
+
+  await t.run(async (ctx) => {
+    for (const peer of await ctx.db.query("peers").collect()) {
+      if (!peer.online) {
+        await ctx.db.patch(peer._id, { retiredAt: past });
+      }
+    }
+  });
+}
+
 beforeEach(() => {
   process.env.SESSION_SECRET = SECRET;
   resetConvexEnv();
@@ -216,7 +230,7 @@ describe("presence.heartbeat", () => {
     expect((await presenceRows(t))[0]!.peerId).toBe("peer-a");
   });
 
-  it("retires the previous peer when a tab reconnects with a new id", async () => {
+  it("moves a tab's files to its new peer id when the socket reconnects", async () => {
     const t = newSpace();
     const { token, spaceId } = await join(t);
 
@@ -228,30 +242,69 @@ describe("presence.heartbeat", () => {
 
     const rows = await peers(t);
 
-    expect(rows.find((peer) => peer.peerId === "peer-old")?.online).toBe(false);
-    expect(rows.find((peer) => peer.peerId === "peer-new")?.online).toBe(true);
+    // The same tab is serving, so both the direct file and the cloud copy's
+    // fast path follow it to the new id. A socket hiccup must not delete a
+    // shared file.
+    expect(rows.map((peer) => peer.peerId)).toEqual(["peer-new"]);
+    expect(rows[0]!.online).toBe(true);
 
     const remaining = await items(t);
 
-    expect(remaining.map((item) => item._id)).toEqual([cloud]);
-    expect(remaining.some((item) => item._id === p2p)).toBe(false);
+    expect(remaining.map((item) => item._id)).toEqual([p2p, cloud]);
+    expect(remaining.every((item) => item.peerId === "peer-new")).toBe(true);
     expect((await presenceRows(t))[0]!.peerId).toBe("peer-new");
   });
 
-  it("clears the peer and its P2P files when no peer is reported", async () => {
+  it("retires a dropped peer instead of deleting its files at once", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await beat(t, token, { peerId: "peer-a" });
+    const direct = await addP2pItem(t, spaceId, "peer-a");
+
+    // A dropped signaling socket, not a closed tab: the peer stops being
+    // advertised, but its file has a grace window to be re-advertised.
+    await beat(t, token);
+
+    const [peer] = await peers(t);
+
+    expect(peer).toMatchObject({ peerId: "peer-a", online: false });
+    expect(peer!.retiredAt).toBeTypeOf("number");
+    expect((await items(t)).map((item) => item._id)).toEqual([direct]);
+    expect((await presenceRows(t))[0]!.peerId).toBeUndefined();
+  });
+
+  it("revives a peer that comes back inside its grace window", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await beat(t, token, { peerId: "peer-a" });
+    const direct = await addP2pItem(t, spaceId, "peer-a");
+    await beat(t, token);
+
+    // The socket reconnected under the same id before the window closed.
+    await beat(t, token, { peerId: "peer-a" });
+
+    const [peer] = await peers(t);
+
+    expect(peer).toMatchObject({ peerId: "peer-a", online: true });
+    expect(peer!.retiredAt).toBeUndefined();
+    expect((await items(t)).map((item) => item._id)).toEqual([direct]);
+  });
+
+  it("drops a retired peer's files once its grace window has passed", async () => {
     const t = newSpace();
     const { token, spaceId } = await join(t);
 
     await beat(t, token, { peerId: "peer-a" });
     await addP2pItem(t, spaceId, "peer-a");
-
     await beat(t, token);
 
-    // The peer serves nothing now, so its row is dropped instead of being
-    // kept as an offline tombstone that every board read would carry.
+    await ageRetirement(t);
+    await beat(t, token);
+
     expect(await peers(t)).toHaveLength(0);
     expect(await items(t)).toHaveLength(0);
-    expect((await presenceRows(t))[0]!.peerId).toBeUndefined();
   });
 
   it("rejects a peer id that belongs to another space", async () => {

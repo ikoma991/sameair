@@ -153,6 +153,14 @@ async function openPeer(): Promise<Peer> {
 
   return new Promise<Peer>((resolve, reject) => {
     let settled = false;
+    let reconnectDeadline: number | undefined;
+
+    const clearReconnectDeadline = () => {
+      if (reconnectDeadline !== undefined) {
+        window.clearTimeout(reconnectDeadline);
+        reconnectDeadline = undefined;
+      }
+    };
 
     const fail = () => {
       if (settled) {
@@ -161,6 +169,7 @@ async function openPeer(): Promise<Peer> {
 
       settled = true;
       window.clearTimeout(timer);
+      clearReconnectDeadline();
 
       if (peer === instance) {
         peer = null;
@@ -180,6 +189,14 @@ async function openPeer(): Promise<Peer> {
 
     instance.on("open", (openId) => {
       if (settled) {
+        // A reconnect after a drop: the instance and its id are live again.
+        // Without this the state would stay "connecting" forever and the tab
+        // would never re-advertise the peer it is serving from.
+        if (peer === instance) {
+          clearReconnectDeadline();
+          emit({ status: "open", id: openId });
+        }
+
         return;
       }
 
@@ -214,6 +231,18 @@ async function openPeer(): Promise<Peer> {
         } catch {
           // Destroyed in the meantime.
         }
+
+        // The socket must not claim to be reachable forever. If the reconnect
+        // never completes, announce that it is unavailable so the tab stops
+        // advertising files nobody can fetch over the direct path.
+        clearReconnectDeadline();
+        reconnectDeadline = window.setTimeout(() => {
+          if (peer !== instance || instance.open) {
+            return;
+          }
+
+          emit({ status: "unavailable", id: null });
+        }, OPEN_TIMEOUT_MS);
       }, RECONNECT_DELAY_MS);
     });
 
@@ -239,6 +268,7 @@ async function openPeer(): Promise<Peer> {
         return;
       }
 
+      clearReconnectDeadline();
       peer = null;
       emit({ status: "idle", id: null });
     });

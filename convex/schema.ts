@@ -33,6 +33,10 @@ export default defineSchema({
     deviceId: v.string(),
     tabId: v.string(), // per-tab, memory-only on the client
     online: v.boolean(),
+    // When the socket dropped. The files this peer was serving survive until
+    // `retiredAt + PEER_OFFLINE_MS`, so a two-second reconnect does not destroy
+    // them; a heartbeat with the same id clears the field and revives the peer.
+    retiredAt: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index("by_peer", ["peerId"])

@@ -18,8 +18,8 @@ import { useSession } from "./use-session";
  *
  * The peer id is registered only once the PeerJS socket is actually open:
  * advertising an id that cannot be reached would invite downloads that fail
- * after a timeout. It is cleared again when the socket drops, which also ends
- * this tab's direct-only files.
+ * after a timeout. A transient drop keeps it, so a quick reconnect does not
+ * end this tab's direct-only files; only a real close clears it.
  *
  * The server echoes `serverTime`; that offset is stored in the shared clock so
  * countdowns stay sane on a device whose clock is wrong. `leave` runs on
@@ -38,8 +38,23 @@ export function usePresence() {
   // only reads notes never contacts the signaling server.
   useEffect(
     () =>
-      subscribePeer((state) => {
-        setPeerId(state.status === "open" ? state.id : null);
+      subscribePeer((next) => {
+        setPeerId((current) => {
+          if (next.status === "open") {
+            return next.id;
+          }
+
+          // A drop is usually a reconnect, not a closed tab. Keeping the id
+          // keeps this tab's files downloadable across the blip instead of
+          // clearing the peer on the very next heartbeat.
+          if (next.status === "connecting") {
+            return current;
+          }
+
+          // `idle` and `unavailable` are real endings; the server retires the
+          // peer and its files have one grace window to be re-advertised.
+          return null;
+        });
       }),
     [],
   );
