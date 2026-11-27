@@ -50,7 +50,7 @@ export function SpaceHeader() {
             ) : null}
           </div>
 
-          <p className="text-muted-foreground hidden max-w-72 truncate text-[11px] sm:block">
+          <p className="text-muted-foreground max-w-72 truncate text-[11px]">
             {unavailable
               ? (error?.message ?? "SameAir can't reach the server right now.")
               : "Only devices on this network can see this."}

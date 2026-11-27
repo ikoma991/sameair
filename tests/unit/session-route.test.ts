@@ -174,6 +174,44 @@ describe("POST /api/session", () => {
     expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
   });
 
+  it("accepts a page loaded from the LAN address of the dev server", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+
+    // A phone opens `http://192.168.18.78:3000`, not localhost, so its Origin
+    // can never equal APP_ORIGIN. Refusing it locked the phone out of the one
+    // device combination the app is built for.
+    const response = await post(validBody(), {
+      origin: "http://192.168.18.78:3000",
+      host: "192.168.18.78:3000",
+    });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("still refuses a LAN-origin page served by another host", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+
+    const response = await post(validBody(), {
+      origin: "http://192.168.18.99:3000",
+      host: "192.168.18.78:3000",
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("refuses a same-host origin whose scheme differs from the forward", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+
+    const response = await post(validBody(), {
+      origin: "https://sameair.example",
+      host: "sameair.example",
+      "x-forwarded-proto": "http",
+    });
+
+    expect(response.status).toBe(403);
+  });
+
   it("uses x-real-ip in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
 
