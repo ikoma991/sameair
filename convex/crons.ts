@@ -18,4 +18,14 @@ crons.interval(
   {},
 );
 
+// The ledger repair is the only cleanup phase that must read every live cloud
+// item, so it runs on its own schedule: a slow pass can skip itself without
+// rolling back the expiry and presence sweeps.
+crons.interval(
+  "reconcile the cloud ledger",
+  { minutes: 10 },
+  internal.cleanup.reconcile,
+  {},
+);
+
 export default crons;

@@ -26,6 +26,7 @@ const EXPECTED = {
   PEER_OFFLINE_MS: 45 * 1000, // 3 missed heartbeats
   DEVICE_OFFLINE_MS: 60 * 1000, // 4 missed heartbeats
   SWEEP_CRON: "1 minute",
+  SWEEP_BATCH: 100, // rows per cleanup phase per transaction
   STALE_SPACE_MS: 24 * 60 * 60 * 1000, // 24 hours
   GLOBAL_CLOUD_CAP_BYTES: 9 * 1024 ** 3, // 9 GB, under B2's 10 GB
   MAX_SPACE_CLOUD_BYTES: 500 * 1024 ** 2, // 5 x 100 MiB

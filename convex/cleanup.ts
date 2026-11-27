@@ -10,6 +10,7 @@ import {
   PENDING_UPLOAD_TTL_MS,
   RATE_LIMITS,
   STALE_SPACE_MS,
+  SWEEP_BATCH,
 } from "./lib/limits";
 import {
   currentCloudLedger,
@@ -22,7 +23,8 @@ import { settleFailedUpload } from "./uploadsDb";
 /**
  * Minute-granularity cleanup.
  *
- * Three independent problems, one pass:
+ * Five independent problems, one pass, each phase bounded to `SWEEP_BATCH`
+ * rows:
  *
  * 1. Expired rows. The UI hides an item the moment its countdown ends, but the
  *    row (and its text) must not outlive the hour by much.
@@ -41,42 +43,100 @@ import { settleFailedUpload } from "./uploadsDb";
  *    no live tab — an empty space is recreated on the next visit. Rate-limit
  *    counters older than every window are deleted so rotated device ids
  *    cannot grow the table forever.
+ * 5. The cloud ledger. Reconciliation is the one read that cannot be batched —
+ *    a partial sum would write a wrong total — so it is a separate mutation on
+ *    its own schedule, where a huge read set can only skip the repair instead
+ *    of rolling back every deletion above.
+ *
+ * Batches are chained from inside the sweep, not by the cron: a full batch
+ * schedules the next round immediately, so a burst is drained in seconds while
+ * the transaction budget stays small. Every phase leaves the rows it inspected
+ * either deleted or outside the index range it scanned, so a full batch always
+ * means progress; a small round cap makes a bug unable to spin forever.
  *
  * Every object removal is scheduled, because a mutation cannot make the network
  * call. Scheduling is fire-and-forget, so the row and its object disappear
  * within one action and the bucket's 1-day lifecycle rule stays a backstop.
  */
+
+/** One bounded slice of work. `more` means the batch filled and may continue. */
+type PhaseResult = { count: number; more: boolean };
+
+/**
+ * How many extra rounds one cron tick may chain.
+ *
+ * Ten rounds of `SWEEP_BATCH` clears a thousand rows per phase per minute,
+ * which is far beyond any honest burst; anything larger keeps draining on the
+ * next tick instead of holding one transaction open.
+ */
+const MAX_ROUNDS_PER_TICK = 10;
+
+/**
+ * Upper bound on the ledger reconciliation scan.
+ *
+ * The global cap plus the per-space five-file limit make thousands of live
+ * cloud items implausible, but "implausible" is not a bound. When the scan
+ * would exceed this, reconciliation is skipped rather than writing a partial
+ * total: the ledger is already transactional, so a missed repair is safer than
+ * a wrong one.
+ */
+const RECONCILE_MAX_ITEMS = 5_000;
+
 export const sweep = internalMutation({
-  args: {},
+  args: { round: v.optional(v.number()) },
   returns: v.object({
     removed: v.number(),
     abandoned: v.number(),
     stalePresence: v.number(),
     idleSpaces: v.number(),
     staleRateLimits: v.number(),
-    ledgerReconciled: v.boolean(),
+    more: v.boolean(),
   }),
-  handler: async (ctx) => {
+  handler: async (ctx, args) => {
     const now = Date.now();
+    const round = args.round ?? 0;
 
-    const removed = await sweepExpiredItems(ctx, now);
-    const abandoned = await sweepPendingItems(ctx, now);
+    const expired = await sweepExpiredItems(ctx, now);
+    const pending = await sweepPendingItems(ctx, now);
     // Presence is retired before idle spaces are considered: a space with no
     // items looks abandoned only once its stale tab rows are gone.
-    const stalePresence = await sweepStalePresence(ctx, now);
-    const idleSpaces = await sweepIdleSpaces(ctx, now);
-    const staleRateLimits = await sweepStaleRateLimits(ctx, now);
-    const ledgerReconciled = await reconcileLedger(ctx);
+    const presence = await sweepStalePresence(ctx, now);
+    const idle = await sweepIdleSpaces(ctx, now);
+    const rateLimits = await sweepStaleRateLimits(ctx, now);
+
+    const more = [expired, pending, presence, idle, rateLimits].some(
+      (phase) => phase.more,
+    );
+
+    if (more && round + 1 < MAX_ROUNDS_PER_TICK) {
+      await ctx.scheduler.runAfter(0, internal.cleanup.sweep, {
+        round: round + 1,
+      });
+    }
 
     return {
-      removed,
-      abandoned,
-      stalePresence,
-      idleSpaces,
-      staleRateLimits,
-      ledgerReconciled,
+      removed: expired.count,
+      abandoned: pending.count,
+      stalePresence: presence.count,
+      idleSpaces: idle.count,
+      staleRateLimits: rateLimits.count,
+      more,
     };
   },
+});
+
+/**
+ * Repair the global ledger on its own schedule.
+ *
+ * Separate from the sweep on purpose: it is the only phase that must read the
+ * entire live cloud set, and a transaction that hits its read budget rolls
+ * everything back. Here a failure (or a deliberately skipped scan) costs one
+ * repair, not a minute of expiry and offline maintenance.
+ */
+export const reconcile = internalMutation({
+  args: {},
+  returns: v.object({ reconciled: v.boolean(), skipped: v.boolean() }),
+  handler: async (ctx) => reconcileLedger(ctx),
 });
 
 /**
@@ -88,11 +148,11 @@ export const sweep = internalMutation({
 async function sweepExpiredItems(
   ctx: MutationCtx,
   now: number,
-): Promise<number> {
+): Promise<PhaseResult> {
   const expired = await ctx.db
     .query("items")
     .withIndex("by_expires", (q) => q.lte("expiresAt", now))
-    .collect();
+    .take(SWEEP_BATCH);
 
   let removed = 0;
 
@@ -116,7 +176,7 @@ async function sweepExpiredItems(
     removed += 1;
   }
 
-  return removed;
+  return { count: removed, more: expired.length === SWEEP_BATCH };
 }
 
 /**
@@ -129,7 +189,7 @@ async function sweepExpiredItems(
 async function sweepPendingItems(
   ctx: MutationCtx,
   now: number,
-): Promise<number> {
+): Promise<PhaseResult> {
   const cutoff = now - PENDING_UPLOAD_TTL_MS;
 
   const pending = await ctx.db
@@ -137,7 +197,7 @@ async function sweepPendingItems(
     .withIndex("by_ready_created", (q) =>
       q.eq("ready", false).lt("createdAt", cutoff),
     )
-    .collect();
+    .take(SWEEP_BATCH);
 
   let settled = 0;
 
@@ -160,7 +220,7 @@ async function sweepPendingItems(
     settled += 1;
   }
 
-  return settled;
+  return { count: settled, more: pending.length === SWEEP_BATCH };
 }
 
 /** Delete a row and whatever it still claims: an object and ledger bytes. */
@@ -195,13 +255,13 @@ async function discardItem(
 async function sweepStalePresence(
   ctx: MutationCtx,
   now: number,
-): Promise<number> {
+): Promise<PhaseResult> {
   const cutoff = now - DEVICE_OFFLINE_MS;
 
   const rows = await ctx.db
     .query("presence")
     .withIndex("by_last_seen", (q) => q.lt("lastSeenAt", cutoff))
-    .collect();
+    .take(SWEEP_BATCH);
 
   let removed = 0;
 
@@ -223,7 +283,7 @@ async function sweepStalePresence(
     removed += 1;
   }
 
-  return removed;
+  return { count: removed, more: rows.length === SWEEP_BATCH };
 }
 
 /**
@@ -237,13 +297,16 @@ async function sweepStalePresence(
  * The item check is a read rather than a count, and runs after the presence
  * sweep so a space whose last tab just died is eligible in the same pass.
  */
-async function sweepIdleSpaces(ctx: MutationCtx, now: number): Promise<number> {
+async function sweepIdleSpaces(
+  ctx: MutationCtx,
+  now: number,
+): Promise<PhaseResult> {
   const cutoff = now - STALE_SPACE_MS;
 
   const idle = await ctx.db
     .query("spaceActivity")
     .withIndex("by_last_active", (q) => q.lt("lastActiveAt", cutoff))
-    .collect();
+    .take(SWEEP_BATCH);
 
   let removed = 0;
 
@@ -265,8 +328,12 @@ async function sweepIdleSpaces(ctx: MutationCtx, now: number): Promise<number> {
     ]);
 
     // An item is state someone may still want; a presence row is a tab that
-    // may have beaten between the sweep and this read.
+    // may have beaten between the sweep and this read. Either way the space is
+    // not idle, so its activity is refreshed: that keeps it out of the oldest
+    // half of the index instead of letting a held space starve the rest of the
+    // batch forever. This only happens once per `STALE_SPACE_MS` per space.
     if (item.length > 0 || tab.length > 0) {
+      await ctx.db.patch(activity._id, { lastActiveAt: now });
       continue;
     }
 
@@ -277,7 +344,7 @@ async function sweepIdleSpaces(ctx: MutationCtx, now: number): Promise<number> {
     removed += 1;
   }
 
-  return removed;
+  return { count: removed, more: idle.length === SWEEP_BATCH };
 }
 
 /** Remove every child row of a space. Items are deleted by their own sweeps. */
@@ -329,7 +396,7 @@ async function deleteSpaceRows(
 async function sweepStaleRateLimits(
   ctx: MutationCtx,
   now: number,
-): Promise<number> {
+): Promise<PhaseResult> {
   const retention = Math.max(
     ...Object.values(RATE_LIMITS).map((policy) => policy.windowMs),
   );
@@ -339,7 +406,7 @@ async function sweepStaleRateLimits(
   const stale = await ctx.db
     .query("rateLimits")
     .withIndex("by_window_start", (q) => q.lt("windowStart", cutoff))
-    .collect();
+    .take(SWEEP_BATCH);
 
   let removed = 0;
 
@@ -352,7 +419,7 @@ async function sweepStaleRateLimits(
     removed += 1;
   }
 
-  return removed;
+  return { count: removed, more: stale.length === SWEEP_BATCH };
 }
 
 /**
@@ -361,25 +428,43 @@ async function sweepStaleRateLimits(
  * The ledger is written in the same transaction as every reservation, release,
  * and expiry, so drift should not happen. It is still repaired here: a bug or a
  * rolled-back action that forgot to release would otherwise under-count
- * available storage forever, and only a scan can notice. The index keeps the
- * scan proportional to live cloud items rather than to every row ever written.
+ * available storage forever, and only a scan can notice.
+ *
+ * The scan is capped. A total computed from a truncated read would be wrong in
+ * the dangerous direction (it would report fewer bytes than are stored, letting
+ * the cap be exceeded), so an oversized set is skipped instead of repaired.
  */
-async function reconcileLedger(ctx: MutationCtx): Promise<boolean> {
-  const [pending, ready] = await Promise.all([
-    ctx.db
-      .query("items")
-      .withIndex("by_b2_state", (q) => q.eq("b2State", "pending"))
-      .collect(),
-    ctx.db
-      .query("items")
-      .withIndex("by_b2_state", (q) => q.eq("b2State", "ready"))
-      .collect(),
-  ]);
+async function reconcileLedger(
+  ctx: MutationCtx,
+): Promise<{ reconciled: boolean; skipped: boolean }> {
+  const pending = await ctx.db
+    .query("items")
+    .withIndex("by_b2_state", (q) => q.eq("b2State", "pending"))
+    .take(RECONCILE_MAX_ITEMS + 1);
+
+  const readyBudget =
+    pending.length > RECONCILE_MAX_ITEMS
+      ? 0
+      : RECONCILE_MAX_ITEMS + 1 - pending.length;
+
+  const ready =
+    readyBudget === 0
+      ? []
+      : await ctx.db
+          .query("items")
+          .withIndex("by_b2_state", (q) => q.eq("b2State", "ready"))
+          .take(readyBudget);
+
+  const rows = [...pending, ...ready];
+
+  if (rows.length > RECONCILE_MAX_ITEMS) {
+    return { reconciled: false, skipped: true };
+  }
 
   let bytes = 0;
   let count = 0;
 
-  for (const item of [...pending, ...ready]) {
+  for (const item of rows) {
     if (holdsCloudReservation(item)) {
       bytes += item.sizeBytes;
       count += 1;
@@ -389,10 +474,10 @@ async function reconcileLedger(ctx: MutationCtx): Promise<boolean> {
   const current = await currentCloudLedger(ctx);
 
   if (current.cloudBytes === bytes && current.cloudCount === count) {
-    return false;
+    return { reconciled: false, skipped: false };
   }
 
   await reconcileCloudLedger(ctx, { cloudBytes: bytes, cloudCount: count });
 
-  return true;
+  return { reconciled: true, skipped: false };
 }

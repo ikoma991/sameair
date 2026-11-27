@@ -28,6 +28,16 @@ export const PEER_OFFLINE_MS = 45_000;
 export const DEVICE_OFFLINE_MS = 60_000;
 export const SWEEP_CRON = "1 minute" as const;
 export const STALE_SPACE_MS = 24 * 60 * 60 * 1000;
+/**
+ * How many rows one cleanup transaction may touch per phase.
+ *
+ * A sweep that reads and writes an unbounded slice is one bad minute away from
+ * exceeding the transaction budget, and Convex rolls the whole transaction back
+ * when that happens — expired rows, offline flips, and ledger repair included.
+ * Small batches turn a flood into a slow drip, and every batch is chained to the
+ * next round from inside the sweep.
+ */
+export const SWEEP_BATCH = 100;
 export const GLOBAL_CLOUD_CAP_BYTES = 9 * 1024 ** 3; // under B2's 10 GB
 export const MAX_SPACE_CLOUD_BYTES = 500 * 1024 ** 2; // 5 x 100 MiB
 

@@ -737,9 +737,9 @@ describe("object lifecycle", () => {
       });
     });
 
-    const result = await t.mutation(internal.cleanup.sweep, {});
+    const result = await t.mutation(internal.cleanup.reconcile, {});
 
-    expect(result.ledgerReconciled).toBe(true);
+    expect(result.reconciled).toBe(true);
     expect(await ledger(t)).toMatchObject({
       cloudBytes: 30 * MB,
       cloudCount: 2,

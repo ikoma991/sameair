@@ -469,7 +469,7 @@ describe("cleanup.sweep", () => {
       stalePresence: 0,
       idleSpaces: 0,
       staleRateLimits: 0,
-      ledgerReconciled: false,
+      more: false,
     });
   });
 });
