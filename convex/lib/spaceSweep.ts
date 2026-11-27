@@ -1,5 +1,4 @@
 import type { Doc, Id } from "../_generated/dataModel";
-import { internal } from "../_generated/api";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 
 // Relative paths on purpose: the Convex bundler does not resolve the `@/` alias.
@@ -8,6 +7,7 @@ import {
   PENDING_UPLOAD_TTL_MS,
 } from "../../src/lib/shared/limits";
 
+import { scheduleObjectRemoval } from "./storage/removal";
 import { holdsCloudReservation, releaseCloudBytes } from "./usage";
 
 /**
@@ -25,9 +25,10 @@ import { holdsCloudReservation, releaseCloudBytes } from "./usage";
  * - P2P items whose sender is no longer serving them.
  *
  * A cloud row deletes its object through a scheduled action, because a mutation
- * cannot do network I/O. Scheduling is fire-and-forget, so the row and the
- * object are removed within one action, and the 1-day lifecycle rule on the
- * bucket stays a backstop rather than the mechanism.
+ * cannot do network I/O. The row goes immediately; a pending row's object waits
+ * out its presigned PUT so the removal cannot race bytes still in flight, and a
+ * settled row's object goes at once. The 1-day lifecycle rule on the bucket
+ * stays a backstop rather than the mechanism.
  */
 export type SpaceSweepResult = {
   expired: number;
@@ -202,11 +203,7 @@ export async function peerIsServing(
  * again — deleting a missing object is a no-op.
  */
 async function discard(ctx: MutationCtx, item: Doc<"items">): Promise<void> {
-  if (item.b2Key !== undefined) {
-    await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
-      key: item.b2Key,
-    });
-  }
+  await scheduleObjectRemoval(ctx, item);
 
   if (holdsCloudReservation(item)) {
     await releaseCloudBytes(ctx, item.sizeBytes);

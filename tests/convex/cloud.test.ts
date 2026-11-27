@@ -149,17 +149,13 @@ async function keyOf(t: TestConvex, itemId: Id<"items">): Promise<string> {
 /**
  * Run the object deletions that mutations can only schedule.
  *
- * `runAfter(0)` is already due on the real clock, so fake timers are only
- * needed for the drain itself and `Date.now()` is not consulted by the action.
+ * Fake timers are installed for the whole file (see `beforeEach`), so a removal
+ * that waits out a presigned PUT is advanced here just like a `runAfter(0)` one.
+ * Installing them only at drain time would leave a timer registered against the
+ * real clock that `runAllTimers` could never fire.
  */
 async function drainScheduled(t: TestConvex) {
-  vi.useFakeTimers();
-
-  try {
-    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-  } finally {
-    vi.useRealTimers();
-  }
+  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
 }
 
 let fake: FakeStorage;
@@ -167,6 +163,9 @@ let fake: FakeStorage;
 beforeEach(() => {
   process.env.SESSION_SECRET = SECRET;
   fake = installFakeStorage(createFakeStorage());
+  // Removals of pending uploads are delayed by design, so the clock has to be
+  // controllable before the first scheduling call, not just at drain time.
+  vi.useFakeTimers();
 });
 
 /**
@@ -177,8 +176,12 @@ afterEach(async () => {
   const t = active;
   active = null;
 
-  if (t !== null) {
-    await drainScheduled(t);
+  try {
+    if (t !== null) {
+      await drainScheduled(t);
+    }
+  } finally {
+    vi.useRealTimers();
   }
 });
 
@@ -318,8 +321,14 @@ describe("uploads.complete", () => {
       b2State: "ready",
       ready: true,
     });
-    expect(doc?.expiresAt).toBeGreaterThanOrEqual(before + CLOUD_TTL_MS);
-    expect(doc?.expiresAt).toBeLessThanOrEqual(after + CLOUD_TTL_MS);
+
+    // The clock starts exactly one hour after readiness, and readiness is
+    // stamped inside this call. `convex-test` advances its transaction clock by
+    // a millisecond per write, so `readyAt` may sit a few milliseconds past the
+    // `after` sample; the allowance covers that harness detail, not the product.
+    expect(doc?.expiresAt).toBe((doc?.readyAt ?? 0) + CLOUD_TTL_MS);
+    expect(doc?.readyAt).toBeGreaterThanOrEqual(before);
+    expect(doc?.readyAt).toBeLessThanOrEqual(after + 1_000);
     expect(fake.stats).toEqual([key]);
   });
 
@@ -617,6 +626,38 @@ describe("object lifecycle", () => {
       itemId,
     });
     await drainScheduled(t);
+
+    expect(fake.removes).toEqual([key]);
+  });
+
+  it("waits out the presigned PUT before deleting a cancelled upload's object", async () => {
+    const t = newSpace();
+    const laptop = await join(t, { peerId: PEER_ID });
+
+    const { itemId } = await start(t, { token: laptop.token });
+    const key = await keyOf(t, itemId);
+
+    // Cancelling deletes the row at once, but the browser's PUT keeps running.
+    // Removing the object now would race those bytes and let them re-create it.
+    await t.mutation(api.items.remove, {
+      token: laptop.token,
+      deviceId: DEVICE_ID,
+      itemId,
+    });
+
+    expect(await item(t, itemId)).toBeNull();
+    expect(await ledger(t)).toMatchObject({ cloudBytes: 0, cloudCount: 0 });
+
+    // A second is far past `runAfter(0)`, yet the object is still there: the
+    // removal is waiting for the upload window to close.
+    vi.advanceTimersByTime(1_000);
+    await t.finishInProgressScheduledFunctions();
+
+    expect(fake.removes).toEqual([]);
+
+    // Once the signed URL has expired, nothing can write the object again.
+    vi.advanceTimersByTime(PRESIGN_PUT_TTL_SECONDS * 1000);
+    await t.finishInProgressScheduledFunctions();
 
     expect(fake.removes).toEqual([key]);
   });

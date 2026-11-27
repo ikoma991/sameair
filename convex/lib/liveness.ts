@@ -1,10 +1,11 @@
 import type { Id } from "../_generated/dataModel";
-import { internal } from "../_generated/api";
 import type { MutationCtx } from "../_generated/server";
 
 // Relative path on purpose: the Convex bundler does not resolve the `@/`
 // alias, and the shared limits module is runtime-safe.
 import { DEVICE_OFFLINE_MS } from "../../src/lib/shared/limits";
+
+import { scheduleObjectRemoval } from "./storage/removal";
 
 /**
  * Liveness bookkeeping shared by presence mutations and the cleanup cron.
@@ -60,11 +61,7 @@ export async function markPeerOffline(
       // A direct item has no copy to keep. The key is only set on a cloud item
       // that was downgraded after a failed upload; its object was already
       // scheduled for deletion, and scheduling again is idempotent.
-      if (item.b2Key !== undefined) {
-        await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
-          key: item.b2Key,
-        });
-      }
+      await scheduleObjectRemoval(ctx, item);
 
       await ctx.db.delete(item._id);
     } else if (item.storage === "cloud") {

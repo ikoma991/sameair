@@ -2,13 +2,13 @@ import { v } from "convex/values";
 
 import { isValidDeviceId } from "../src/lib/shared/ids";
 
-import { internal } from "./_generated/api";
 import { internalQuery, mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
 import { RATE_LIMITS } from "./lib/limits";
 import { consumeRateLimit } from "./lib/rateLimit";
 import { requireSpace } from "./lib/space";
 import { peerIsServing } from "./lib/spaceSweep";
+import { scheduleObjectRemoval } from "./lib/storage/removal";
 import { holdsCloudReservation, releaseCloudBytes } from "./lib/usage";
 
 /**
@@ -57,13 +57,11 @@ export const remove = mutation({
       fail("GONE");
     }
 
-    if (item.b2Key !== undefined) {
-      // Scheduled before the row goes, so a crash between the two leaves an
-      // orphan queued rather than forgotten.
-      await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
-        key: item.b2Key,
-      });
-    }
+    // Scheduled before the row goes, so a crash between the two leaves an
+    // orphan queued rather than forgotten. A pending item's object waits out
+    // its presigned PUT, so cancelling an upload cannot race the bytes in
+    // flight and re-create the object after this deletion ran.
+    await scheduleObjectRemoval(ctx, item);
 
     if (holdsCloudReservation(item)) {
       await releaseCloudBytes(ctx, item.sizeBytes);

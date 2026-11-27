@@ -4,7 +4,6 @@ import { v } from "convex/values";
 import { isValidDeviceId, isValidPeerId } from "../src/lib/shared/ids";
 
 import type { Doc } from "./_generated/dataModel";
-import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { fail } from "./lib/errors";
@@ -20,6 +19,7 @@ import { normalizeMimeType, sanitizeFileName } from "./lib/sanitize";
 import { requireSpace } from "./lib/space";
 import { peerIsServing, sweepSpaceItems } from "./lib/spaceSweep";
 import { objectKey, randomKeySuffix } from "./lib/storage/key";
+import { scheduleObjectRemoval } from "./lib/storage/removal";
 import {
   holdsCloudReservation,
   releaseCloudBytes,
@@ -308,9 +308,7 @@ export async function settleFailedUpload(
   }
 
   if (item.b2Key !== undefined) {
-    await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
-      key: item.b2Key,
-    });
+    await scheduleObjectRemoval(ctx, item);
   }
 
   if (holdsCloudReservation(item)) {

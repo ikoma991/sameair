@@ -18,6 +18,7 @@ import {
   reconcileCloudLedger,
   releaseCloudBytes,
 } from "./lib/usage";
+import { scheduleObjectRemoval } from "./lib/storage/removal";
 import { settleFailedUpload } from "./uploadsDb";
 
 /**
@@ -162,11 +163,7 @@ async function sweepExpiredItems(
       continue;
     }
 
-    if (item.b2Key !== undefined) {
-      await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
-        key: item.b2Key,
-      });
-    }
+    await scheduleObjectRemoval(ctx, item);
 
     if (holdsCloudReservation(item)) {
       await releaseCloudBytes(ctx, item.sizeBytes);
@@ -228,11 +225,7 @@ async function discardItem(
   ctx: MutationCtx,
   item: Doc<"items">,
 ): Promise<void> {
-  if (item.b2Key !== undefined) {
-    await ctx.scheduler.runAfter(0, internal.storage.removeObject, {
-      key: item.b2Key,
-    });
-  }
+  await scheduleObjectRemoval(ctx, item);
 
   if (holdsCloudReservation(item)) {
     await releaseCloudBytes(ctx, item.sizeBytes);
