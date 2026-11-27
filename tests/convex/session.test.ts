@@ -2,10 +2,15 @@ import { convexTest } from "convex-test";
 import { describe, expect, it, beforeEach } from "vitest";
 
 import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { getConvexEnv, resetConvexEnv } from "../../convex/lib/env";
 import { requireSpace } from "../../convex/lib/space";
 import schema from "../../convex/schema";
-import { RATE_LIMITS } from "../../src/lib/shared/limits";
+import {
+  MAX_DEVICES_PER_SPACE,
+  RATE_LIMITS,
+  TEXT_TTL_MS,
+} from "../../src/lib/shared/limits";
 import { createSessionToken } from "../../src/lib/shared/token";
 import { forgeSignature } from "../fixtures/forged-token";
 
@@ -306,6 +311,163 @@ describe("session.join rate limit", () => {
     // The space exists already; the eleventh call is refused before any write.
     await expectCode(join(t), "RATE_LIMITED");
     expect((await tables(t)).spaces).toHaveLength(1);
+  });
+
+  it("refuses a rotated device id once the network ceiling is spent", async () => {
+    const t = newSpace();
+    const first = await join(t);
+
+    // The first join already created this counter at count 1.
+    await t.run(async (ctx) => {
+      const row = await ctx.db
+        .query("rateLimits")
+        .withIndex("by_key", (q) =>
+          q.eq("key", `session.join:${first.spaceId}`),
+        )
+        .unique();
+
+      if (!row) {
+        throw new Error("the first join should have created a counter");
+      }
+
+      await ctx.db.patch(row._id, {
+        windowStart: Date.now(),
+        count: RATE_LIMITS.sessionJoinPerSpace.limit,
+      });
+    });
+
+    // The fresh device id has its own per-device counter; only the network-wide
+    // one can stop identity churn.
+    await expectCode(
+      join(t, { deviceId: OTHER_DEVICE_ID, tabId: OTHER_TAB_ID }),
+      "RATE_LIMITED",
+    );
+
+    expect((await tables(t)).devices).toHaveLength(1);
+  });
+});
+
+describe("session.join device cap", () => {
+  /** Fill the space up to the device cap with plain offline rows. */
+  async function fillDevices(
+    t: TestConvex,
+    spaceId: Id<"spaces">,
+    existing: number,
+  ) {
+    return t.run(async (ctx) => {
+      const inserted: Array<{ _id: Id<"devices">; deviceId: string }> = [];
+
+      for (let index = existing; index < MAX_DEVICES_PER_SPACE; index += 1) {
+        const deviceId = `device-${index.toString().padStart(2, "0")}`;
+        const _id = await ctx.db.insert("devices", {
+          deviceId,
+          spaceId,
+          label: `Device ${index}`,
+          online: false,
+          createdAt: index + 1,
+        });
+
+        inserted.push({ _id, deviceId });
+      }
+
+      return inserted;
+    });
+  }
+
+  it("evicts the oldest offline device that authors nothing", async () => {
+    const t = newSpace();
+    const { spaceId } = await join(t);
+    const inserted = await fillDevices(t, spaceId, 1);
+
+    // The joining device already has a row; a different id is the newcomer.
+    await join(t, { deviceId: OTHER_DEVICE_ID, tabId: OTHER_TAB_ID });
+
+    const { devices } = await tables(t);
+
+    expect(devices).toHaveLength(MAX_DEVICES_PER_SPACE);
+    expect(devices.some((row) => row._id === inserted[0]!._id)).toBe(false);
+    expect(devices.some((row) => row.deviceId === OTHER_DEVICE_ID)).toBe(true);
+  });
+
+  it("keeps a device that authored an item", async () => {
+    const t = newSpace();
+    const { spaceId } = await join(t);
+    const inserted = await fillDevices(t, spaceId, 1);
+
+    // Turn the oldest device into an author: its row is the only label that
+    // note will ever have.
+    await t.run(async (ctx) => {
+      await ctx.db.insert("items", {
+        spaceId,
+        kind: "text",
+        storage: "text",
+        textBody: "written by the oldest device",
+        sizeBytes: 1,
+        b2State: "none",
+        deviceId: inserted[0]!.deviceId,
+        ready: true,
+        createdAt: 1,
+        expiresAt: Date.now() + TEXT_TTL_MS,
+      });
+    });
+
+    await join(t, { deviceId: OTHER_DEVICE_ID, tabId: OTHER_TAB_ID });
+
+    const { devices } = await tables(t);
+
+    expect(devices.some((row) => row._id === inserted[0]!._id)).toBe(true);
+    expect(devices.some((row) => row._id === inserted[1]!._id)).toBe(false);
+  });
+
+  it("refuses a newcomer when every device authored an item", async () => {
+    const t = newSpace();
+    const { spaceId } = await join(t);
+    const inserted = await fillDevices(t, spaceId, 1);
+
+    // Every row is a label for a note, so nothing can be evicted without
+    // orphaning that note's author.
+    await t.run(async (ctx) => {
+      for (const deviceId of [
+        DEVICE_ID,
+        ...inserted.map((row) => row.deviceId),
+      ]) {
+        await ctx.db.insert("items", {
+          spaceId,
+          kind: "text",
+          storage: "text",
+          textBody: `note by ${deviceId}`,
+          sizeBytes: 1,
+          b2State: "none",
+          deviceId,
+          ready: true,
+          createdAt: 1,
+          expiresAt: Date.now() + TEXT_TTL_MS,
+        });
+      }
+    });
+
+    await expectCode(
+      join(t, { deviceId: OTHER_DEVICE_ID, tabId: OTHER_TAB_ID }),
+      "RATE_LIMITED",
+    );
+
+    expect((await tables(t)).devices).toHaveLength(MAX_DEVICES_PER_SPACE);
+  });
+
+  it("does not evict when an existing device rejoins at the cap", async () => {
+    const t = newSpace();
+    const { spaceId } = await join(t);
+    const inserted = await fillDevices(t, spaceId, 1);
+
+    await join(t);
+
+    const { devices } = await tables(t);
+
+    expect(devices).toHaveLength(MAX_DEVICES_PER_SPACE);
+
+    for (const row of inserted) {
+      expect(devices.some((device) => device._id === row._id)).toBe(true);
+    }
   });
 });
 

@@ -10,6 +10,16 @@ export const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MiB
 export const MAX_FILES_PER_SPACE = 5;
 export const MAX_TEXT_BYTES = 50 * 1024; // 50 KiB
 export const MAX_TEXT_NOTES = 20;
+/**
+ * How many devices one network keeps a row for.
+ *
+ * A device row is a display label that outlives the tab, so it is not deleted
+ * on leave. `deviceId` is client-generated, which means the table would grow
+ * without bound if nothing capped it. Far above a real household or small
+ * office; when the cap is reached, the oldest offline device that authors no
+ * items is evicted rather than refusing the newcomer.
+ */
+export const MAX_DEVICES_PER_SPACE = 50;
 export const TEXT_TTL_MS = 60 * 60 * 1000; // 1 hour
 export const CLOUD_TTL_MS = 60 * 60 * 1000; // 1 hour after ready
 export const PENDING_UPLOAD_TTL_MS = 10 * 60 * 1000; // reservation hold
@@ -33,15 +43,27 @@ export const PRESIGN_PUT_TTL_SECONDS = 10 * 60;
 export const PRESIGN_GET_TTL_SECONDS = 5 * 60;
 
 /**
- * Fixed-window rate limits, keyed per device.
+ * Fixed-window rate limits.
  *
- * These are anti-abuse heuristics, not a security boundary: a caller can rotate
- * `deviceId` at will. `presence.heartbeat` is deliberately absent because it is
- * the liveness signal, and throttling it would make devices look offline.
+ * The per-device limits are anti-abuse heuristics, not a security boundary: a
+ * caller can rotate `deviceId` at will. Anything keyed per device therefore has
+ * a per-space companion whose key cannot be rotated, so identity churn is
+ * bounded by the network instead of being free.
+ *
+ * `presence.heartbeat` is treated specially: it is the liveness signal, so the
+ * ceiling is far above what honest tabs use (four beats a minute each) and a
+ * flood is dropped silently instead of throwing, which would make every device
+ * in the space look offline.
  */
 export const RATE_LIMITS = {
   sessionJoin: { limit: 10, windowMs: 60_000 },
+  sessionJoinPerSpace: { limit: 60, windowMs: 60_000 },
+  presenceHeartbeat: { limit: 1200, windowMs: 60_000 },
   textCreate: { limit: 20, windowMs: 60_000 },
   uploadsStart: { limit: 10, windowMs: 10 * 60_000 },
   itemsRemove: { limit: 60, windowMs: 60_000 },
+  // Actions, not mutations: each one is a billed call plus a B2 request, and
+  // neither signs anything a caller could not otherwise trigger.
+  downloadInfo: { limit: 60, windowMs: 60_000 },
+  uploadsComplete: { limit: 30, windowMs: 60_000 },
 } as const;

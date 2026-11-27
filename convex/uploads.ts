@@ -235,6 +235,14 @@ export const complete = action({
     warning: v.optional(v.string()),
   }),
   handler: async (ctx, args): Promise<UploadCompleteResult> => {
+    // Verifying costs a HEAD request. The limit is per space, so a cooperative
+    // network is unaffected while a scripted caller is stopped after thirty a
+    // minute instead of driving the bucket API indefinitely.
+    await ctx.runMutation(internal.rateLimits.consume, {
+      token: args.token,
+      name: "uploadsComplete",
+    });
+
     const target = await ctx.runQuery(internal.uploadsDb.uploadTarget, {
       token: args.token,
       itemId: args.itemId,

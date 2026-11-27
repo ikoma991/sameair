@@ -9,6 +9,8 @@ import {
 import { mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
 import { markDeviceOfflineIfIdle, markPeerOffline } from "./lib/liveness";
+import { RATE_LIMITS } from "./lib/limits";
+import { allowRateLimit } from "./lib/rateLimit";
 import { requireSpace } from "./lib/space";
 import { sweepSpaceItems } from "./lib/spaceSweep";
 
@@ -64,6 +66,21 @@ export const heartbeat = mutation({
 
     const now = Date.now();
     const spaceId = space._id;
+
+    // A ceiling for the whole network, not per tab: `tabId`, `peerId`, and
+    // `deviceId` are all client-supplied, so a per-identity limit can be
+    // bypassed by rotating them. 1,200/min is roughly sixty always-visible tabs,
+    // which no real space reaches; a flood beyond it is dropped instead of
+    // thrown, because a rejected heartbeat would make honest tabs look offline.
+    const allowed = await allowRateLimit(
+      ctx,
+      `presence.heartbeat:${spaceId}`,
+      RATE_LIMITS.presenceHeartbeat,
+    );
+
+    if (!allowed) {
+      return { serverTime: now };
+    }
 
     const presence = await ctx.db
       .query("presence")

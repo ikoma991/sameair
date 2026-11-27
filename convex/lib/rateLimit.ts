@@ -19,11 +19,18 @@ import { fail } from "./errors";
  */
 export type RateLimitPolicy = { limit: number; windowMs: number };
 
-export async function consumeRateLimit(
+/**
+ * Count one call against `key`, or answer `false` when the window is full.
+ *
+ * Callers that can degrade silently (the liveness heartbeat) use this directly;
+ * everything else wants `consumeRateLimit`, which turns a full window into a
+ * `RATE_LIMITED` error.
+ */
+export async function allowRateLimit(
   ctx: MutationCtx,
   key: string,
   policy: RateLimitPolicy,
-): Promise<void> {
+): Promise<boolean> {
   const now = Date.now();
 
   const row = await ctx.db
@@ -42,12 +49,24 @@ export async function consumeRateLimit(
       });
     }
 
-    return;
+    return true;
   }
 
   if (row.count >= policy.limit) {
-    fail("RATE_LIMITED");
+    return false;
   }
 
   await ctx.db.patch(row._id, { count: row.count + 1 });
+
+  return true;
+}
+
+export async function consumeRateLimit(
+  ctx: MutationCtx,
+  key: string,
+  policy: RateLimitPolicy,
+): Promise<void> {
+  if (!(await allowRateLimit(ctx, key, policy))) {
+    fail("RATE_LIMITED");
+  }
 }

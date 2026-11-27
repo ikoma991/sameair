@@ -18,6 +18,7 @@ const EXPECTED = {
   MAX_FILES_PER_SPACE: 5, // active files per network
   MAX_TEXT_BYTES: 50 * 1024, // 50 KiB of UTF-8 per note
   MAX_TEXT_NOTES: 20, // active notes per network
+  MAX_DEVICES_PER_SPACE: 50, // display-label rows, capped against id churn
   TEXT_TTL_MS: 60 * 60 * 1000, // 1 hour
   CLOUD_TTL_MS: 60 * 60 * 1000, // 1 hour after ready
   PENDING_UPLOAD_TTL_MS: 10 * 60 * 1000, // reservation hold
@@ -34,9 +35,13 @@ const EXPECTED = {
   PRESIGN_GET_TTL_SECONDS: 5 * 60,
   RATE_LIMITS: {
     sessionJoin: { limit: 10, windowMs: 60 * 1000 }, // 10/min per device
+    sessionJoinPerSpace: { limit: 60, windowMs: 60 * 1000 }, // 60/min per space
+    presenceHeartbeat: { limit: 1200, windowMs: 60 * 1000 }, // 1200/min per space
     textCreate: { limit: 20, windowMs: 60 * 1000 }, // 20/min per device
     uploadsStart: { limit: 10, windowMs: 10 * 60 * 1000 }, // 10/10 min
     itemsRemove: { limit: 60, windowMs: 60 * 1000 }, // 60/min per device
+    downloadInfo: { limit: 60, windowMs: 60 * 1000 }, // 60/min per space
+    uploadsComplete: { limit: 30, windowMs: 60 * 1000 }, // 30/min per space
   },
 } as const;
 

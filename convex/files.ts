@@ -48,6 +48,14 @@ export const downloadInfo = action({
     ),
   }),
   handler: async (ctx, args): Promise<DownloadInfo> => {
+    // Before any work: a download signs a URL for one object, and an unbounded
+    // caller would otherwise be able to spend the deployment's action and
+    // bucket budget at will.
+    await ctx.runMutation(internal.rateLimits.consume, {
+      token: args.token,
+      name: "downloadInfo",
+    });
+
     // `now` is passed in because a query must be deterministic; the action is
     // the only place a clock is allowed.
     const now = Date.now();

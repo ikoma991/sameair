@@ -29,6 +29,7 @@ import type * as lib_storage_types from "../lib/storage/types.js";
 import type * as lib_token from "../lib/token.js";
 import type * as lib_usage from "../lib/usage.js";
 import type * as presence from "../presence.js";
+import type * as rateLimits from "../rateLimits.js";
 import type * as session from "../session.js";
 import type * as storage from "../storage.js";
 import type * as text from "../text.js";
@@ -63,6 +64,7 @@ declare const fullApi: ApiFromModules<{
   "lib/token": typeof lib_token;
   "lib/usage": typeof lib_usage;
   presence: typeof presence;
+  rateLimits: typeof rateLimits;
   session: typeof session;
   storage: typeof storage;
   text: typeof text;

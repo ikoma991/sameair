@@ -318,6 +318,51 @@ describe("presence.heartbeat", () => {
   });
 });
 
+describe("presence.heartbeat ceiling", () => {
+  it("drops beats past the network ceiling without failing the call", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("rateLimits", {
+        key: `presence.heartbeat:${spaceId}`,
+        windowStart: Date.now(),
+        count: RATE_LIMITS.presenceHeartbeat.limit,
+      });
+    });
+
+    // A new tab would normally create a presence row, a peer, and possibly a
+    // device. Past the ceiling none of that happens, but the caller still gets
+    // a usable clock reading instead of an error that would look like an outage.
+    const result = await beat(t, token, {
+      tabId: OTHER_TAB_ID,
+      peerId: "peer-overflow",
+    });
+
+    expect(result.serverTime).toBeGreaterThan(0);
+    expect(await presenceRows(t)).toHaveLength(1);
+    expect(await peers(t)).toHaveLength(0);
+    expect(await devices(t)).toHaveLength(1);
+  });
+
+  it("keeps counting once the window has rolled over", async () => {
+    const t = newSpace();
+    const { token, spaceId } = await join(t);
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("rateLimits", {
+        key: `presence.heartbeat:${spaceId}`,
+        windowStart: Date.now() - RATE_LIMITS.presenceHeartbeat.windowMs - 1,
+        count: RATE_LIMITS.presenceHeartbeat.limit,
+      });
+    });
+
+    await beat(t, token, { tabId: OTHER_TAB_ID });
+
+    expect(await presenceRows(t)).toHaveLength(2);
+  });
+});
+
 describe("presence.leave", () => {
   async function leave(
     t: TestConvex,
