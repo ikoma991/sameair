@@ -26,7 +26,12 @@ import {
   writeStoredSession,
   type StoredSession,
 } from "@/lib/client/session-storage";
-import { isAppError, parseAppError, type ErrorCode } from "@/lib/shared/errors";
+import {
+  isAppError,
+  isSessionError,
+  parseAppError,
+  type ErrorCode,
+} from "@/lib/shared/errors";
 
 /**
  * Session lifecycle.
@@ -441,9 +446,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const handleError = useCallback(
     (error: unknown) => {
-      const code = parseAppError(error)?.code;
-
-      if (code === "TOKEN_EXPIRED" || code === "UNAUTHORIZED") {
+      if (isSessionError(error)) {
         void establish(true);
 
         return true;

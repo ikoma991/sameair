@@ -88,3 +88,16 @@ export function toErrorMessage(
 ): string {
   return parseAppError(error)?.message ?? fallback;
 }
+
+/**
+ * True when an error means the session itself is stale rather than the request.
+ *
+ * Both codes are answered by re-deriving a token; anything else is a real
+ * failure the caller must report. Shared so the mutation hooks, the session
+ * provider, and the query error boundary agree on what "recoverable" means.
+ */
+export function isSessionError(error: unknown): boolean {
+  const code = parseAppError(error)?.code;
+
+  return code === "TOKEN_EXPIRED" || code === "UNAUTHORIZED";
+}

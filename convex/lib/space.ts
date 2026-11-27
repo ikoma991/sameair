@@ -17,6 +17,13 @@ import { verifyTokenOrFail, type SessionPayload } from "./token";
  * session; every other failure is `UNAUTHORIZED`. A valid token whose space
  * does not exist yet is also unauthorized — `session.join` is the only
  * function allowed to create a space, and it verifies the token itself.
+ *
+ * Expiry is the one wall-clock read on the query path: `board.items` and
+ * `board.devices` are otherwise deterministic and never filter by time. It is
+ * needed so a leaked token stops working, and the client refreshes five
+ * minutes early so the window is rarely hit. If a query does re-run after
+ * expiry, it throws and the session error boundary re-derives a token and
+ * remounts the board rather than leaving it blank.
  */
 export type SpaceContext = {
   space: Doc<"spaces">;

@@ -6,6 +6,7 @@ import {
   ERROR_MESSAGES,
   isAppError,
   isErrorCode,
+  isSessionError,
   parseAppError,
   toErrorMessage,
 } from "../../src/lib/shared/errors";
@@ -24,6 +25,32 @@ describe("error codes", () => {
     for (const value of ["NOPE", "gone", "", null, undefined, 42, {}]) {
       expect(isErrorCode(value)).toBe(false);
     }
+  });
+});
+
+describe("isSessionError", () => {
+  it("treats an expired or invalid session as recoverable", () => {
+    expect(
+      isSessionError(
+        new ConvexError({ code: "TOKEN_EXPIRED", message: "expired" }),
+      ),
+    ).toBe(true);
+    expect(
+      isSessionError(new ConvexError({ code: "UNAUTHORIZED", message: "no" })),
+    ).toBe(true);
+  });
+
+  it("does not swallow a real failure as a session problem", () => {
+    expect(
+      isSessionError(new ConvexError({ code: "GONE", message: "gone" })),
+    ).toBe(false);
+    expect(
+      isSessionError(
+        new ConvexError({ code: "RATE_LIMITED", message: "slow down" }),
+      ),
+    ).toBe(false);
+    expect(isSessionError(new Error("Failed to fetch"))).toBe(false);
+    expect(isSessionError(null)).toBe(false);
   });
 });
 

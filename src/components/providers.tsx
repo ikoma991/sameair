@@ -4,6 +4,7 @@ import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { ThemeProvider } from "next-themes";
 import { useState, type ReactNode } from "react";
 
+import { SessionErrorBoundary } from "@/components/session-error-boundary";
 import { SessionProvider } from "@/hooks/use-session";
 
 function createConvexClient() {
@@ -29,7 +30,9 @@ export function Providers({ children }: { children: ReactNode }) {
       disableTransitionOnChange
     >
       <ConvexProvider client={client}>
-        <SessionProvider>{children}</SessionProvider>
+        <SessionProvider>
+          <SessionErrorBoundary>{children}</SessionErrorBoundary>
+        </SessionProvider>
       </ConvexProvider>
     </ThemeProvider>
   );
