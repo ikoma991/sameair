@@ -25,6 +25,7 @@ import type * as lib_spaceSweep from "../lib/spaceSweep.js";
 import type * as lib_storage_adapter from "../lib/storage/adapter.js";
 import type * as lib_storage_b2 from "../lib/storage/b2.js";
 import type * as lib_storage_key from "../lib/storage/key.js";
+import type * as lib_storage_removal from "../lib/storage/removal.js";
 import type * as lib_storage_types from "../lib/storage/types.js";
 import type * as lib_token from "../lib/token.js";
 import type * as lib_usage from "../lib/usage.js";
@@ -60,6 +61,7 @@ declare const fullApi: ApiFromModules<{
   "lib/storage/adapter": typeof lib_storage_adapter;
   "lib/storage/b2": typeof lib_storage_b2;
   "lib/storage/key": typeof lib_storage_key;
+  "lib/storage/removal": typeof lib_storage_removal;
   "lib/storage/types": typeof lib_storage_types;
   "lib/token": typeof lib_token;
   "lib/usage": typeof lib_usage;
