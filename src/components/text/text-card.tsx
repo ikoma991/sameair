@@ -1,26 +1,11 @@
 "use client";
 
-import { useMutation } from "convex/react";
-import { Check, Copy, Trash2 } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 
-import { api } from "../../../convex/_generated/api";
-import type { Id } from "../../../convex/_generated/dataModel";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { DeleteItemButton } from "@/components/delete-item-button";
 import { Button } from "@/components/ui/button";
-import { useSession } from "@/hooks/use-session";
 import { copyText } from "@/lib/client/clipboard";
-import { toErrorMessage } from "@/lib/shared/errors";
 import { formatAge, formatCountdown } from "@/lib/shared/format";
 
 export type TextCardProps = {
@@ -52,42 +37,12 @@ export function TextCard({
   expiresAt,
   now,
 }: TextCardProps) {
-  const { token, identity, handleError } = useSession();
-  const remove = useMutation(api.items.remove);
-
   const [copied, setCopied] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   async function onCopy() {
     if (await copyText(text)) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2_000);
-    }
-  }
-
-  async function onDelete() {
-    if (token === null || identity === null) {
-      return;
-    }
-
-    setPending(true);
-    setError(null);
-
-    try {
-      // The board query hands back a plain string; it is a Convex id by
-      // construction, and the server re-checks ownership by space anyway.
-      await remove({
-        token,
-        deviceId: identity.deviceId,
-        itemId: id as Id<"items">,
-      });
-    } catch (caught) {
-      if (!handleError(caught)) {
-        setError(toErrorMessage(caught));
-      }
-    } finally {
-      setPending(false);
     }
   }
 
@@ -128,51 +83,14 @@ export function TextCard({
             )}
           </Button>
 
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Delete note"
-              >
-                <Trash2 aria-hidden />
-              </Button>
-            </AlertDialogTrigger>
-
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete this note?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  It disappears for everyone on this network immediately. This
-                  can&apos;t be undone.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={pending}
-                  onClick={(event) => {
-                    // Keep the dialog open while the mutation is in flight so a
-                    // failure can be reported instead of silently swallowed.
-                    event.preventDefault();
-                    void onDelete();
-                  }}
-                >
-                  {pending ? "Deleting…" : "Delete"}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <DeleteItemButton
+            itemId={id}
+            ariaLabel="Delete note"
+            title="Delete this note?"
+            description="It disappears for everyone on this network immediately. This can't be undone."
+          />
         </div>
       </div>
-
-      {error ? (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      ) : null}
     </article>
   );
 }

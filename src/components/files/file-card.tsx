@@ -1,27 +1,10 @@
 "use client";
 
-import { useMutation } from "convex/react";
-import { FileIcon, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { FileIcon } from "lucide-react";
 
-import { api } from "../../../convex/_generated/api";
-import type { Id } from "../../../convex/_generated/dataModel";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
+import { DeleteItemButton } from "@/components/delete-item-button";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { useSession } from "@/hooks/use-session";
 import { getShare } from "@/lib/client/share";
-import { toErrorMessage } from "@/lib/shared/errors";
 import { formatAge, formatBytes, formatCountdown } from "@/lib/shared/format";
 
 import { DownloadButton } from "./download-button";
@@ -64,12 +47,6 @@ export function FileCard({
   expiresAt,
   now,
 }: FileCardProps) {
-  const { token, identity, handleError } = useSession();
-  const remove = useMutation(api.items.remove);
-
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const badge = describeState({ storage, b2State, ready, senderOnline });
 
   // This tab may be holding the only copy of a direct file, which is a route
@@ -85,29 +62,6 @@ export function FileCard({
   const disabledReason = !ready
     ? "This file is still being prepared."
     : "The sender is offline and no cloud copy was kept.";
-
-  async function onDelete() {
-    if (token === null || identity === null) {
-      return;
-    }
-
-    setPending(true);
-    setError(null);
-
-    try {
-      await remove({
-        token,
-        deviceId: identity.deviceId,
-        itemId: id as Id<"items">,
-      });
-    } catch (caught) {
-      if (!handleError(caught)) {
-        setError(toErrorMessage(caught));
-      }
-    } finally {
-      setPending(false);
-    }
-  }
 
   return (
     <article className="bg-card ring-foreground/10 flex flex-col gap-3 rounded-xl p-4 ring-1">
@@ -150,52 +104,22 @@ export function FileCard({
             disabledReason={disabledReason}
           />
 
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Delete ${fileName}`}
-              >
-                <Trash2 aria-hidden />
-              </Button>
-            </AlertDialogTrigger>
-
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete this file?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  It disappears for everyone on this network immediately
-                  {storage === "cloud"
-                    ? ", and any cloud copy is deleted."
-                    : "."}{" "}
-                  This can&apos;t be undone.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction
-                  disabled={pending}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    void onDelete();
-                  }}
-                >
-                  {pending ? "Deleting…" : "Delete"}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <DeleteItemButton
+            itemId={id}
+            ariaLabel={`Delete ${fileName}`}
+            title="Delete this file?"
+            description={
+              <>
+                It disappears for everyone on this network immediately
+                {storage === "cloud"
+                  ? ", and any cloud copy is deleted."
+                  : "."}{" "}
+                This can&apos;t be undone.
+              </>
+            }
+          />
         </div>
       </div>
-
-      {error ? (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      ) : null}
     </article>
   );
 }
