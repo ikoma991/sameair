@@ -1,4 +1,4 @@
-import Peer from "peerjs";
+import type Peer from "peerjs";
 import type { DataConnection } from "peerjs";
 
 import { getPeerId, resetPeerId } from "./peer-id";
@@ -9,6 +9,11 @@ import { getPeerId, resetPeerId } from "./peer-id";
  * One `Peer` per tab, created lazily: opening the site to read notes should not
  * hold a signaling socket. The id is generated locally (`peer-id.ts`) so a file
  * reservation can record it before the socket exists.
+ *
+ * The library is loaded on demand too (`import("peerjs")` in `openPeer`). It is
+ * about 28 KB gzipped and a tab that only reads notes never needs it.
+ * `peerjs` is imported as a type here on purpose: a value import would pull the
+ * whole library into the first page load.
  *
  * The signaling server only introduces peers; the file bytes travel over the
  * resulting WebRTC data channel. Consequently this module never sees file
@@ -146,7 +151,11 @@ export function closePeer(): void {
  */
 async function openPeer(): Promise<Peer> {
   const id = getPeerId();
-  const instance = new Peer(id, peerOptions());
+
+  // Split into its own chunk: the board is usable without direct transfers, so
+  // the WebRTC client must not delay the first render.
+  const { default: PeerJs } = await import("peerjs");
+  const instance = new PeerJs(id, peerOptions());
 
   peer = instance;
   emit({ status: "connecting", id: null });
