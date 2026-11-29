@@ -2,7 +2,7 @@
 
 import { cn } from "cn";
 import { useQuery } from "convex/react";
-import { Upload } from "lucide-react";
+import { Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../../convex/_generated/api";
@@ -80,6 +80,7 @@ export function FilesTab() {
     sharing,
     active,
     notice,
+    dismissNotice,
   } = useUpload(files.length);
 
   const full = files.length >= MAX_FILES_PER_SPACE;
@@ -171,7 +172,19 @@ export function FilesTab() {
 
       <div aria-live="polite" className="flex flex-col gap-2">
         {notice ? (
-          <p className="text-muted-foreground text-xs">{notice}</p>
+          <div className="text-destructive flex w-fit max-w-full items-center gap-2 text-xs">
+            <p>{notice}</p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground shrink-0"
+              onClick={dismissNotice}
+              aria-label="Dismiss message"
+            >
+              <X aria-hidden />
+            </Button>
+          </div>
         ) : null}
 
         <StagingList

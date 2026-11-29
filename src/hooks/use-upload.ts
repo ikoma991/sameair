@@ -71,6 +71,8 @@ export type UseUpload = {
   active: ActiveUpload | null;
   /** Why some files were not staged, or a share-level problem. */
   notice: string | null;
+  /** Hide the current notice without touching the queue. */
+  dismissNotice: () => void;
 };
 
 export function useUpload(filesInUse: number): UseUpload {
@@ -123,6 +125,8 @@ export function useUpload(filesInUse: number): UseUpload {
     setStaged((current) => current.filter((entry) => entry.key !== key));
     setNotice(null);
   }, []);
+
+  const dismissNotice = useCallback(() => setNotice(null), []);
 
   const toggleKeepInCloud = useCallback((key: string) => {
     setStaged((current) =>
@@ -371,6 +375,7 @@ export function useUpload(filesInUse: number): UseUpload {
     sharing,
     active,
     notice,
+    dismissNotice,
   };
 }
 
