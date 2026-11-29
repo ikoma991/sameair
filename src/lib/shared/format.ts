@@ -34,6 +34,23 @@ function trimDecimal(value: number): string {
   return value.toFixed(1).replace(/\.0$/, "");
 }
 
+/**
+ * "50,000" style counts.
+ *
+ * The locale is pinned rather than using `toLocaleString()`: the server render
+ * and the browser can disagree on the machine locale, and a counter whose
+ * separators change after hydration is a hydration warning.
+ */
+const COUNT_FORMAT = new Intl.NumberFormat("en-US");
+
+export function formatCount(value: number): string {
+  if (!Number.isFinite(value)) {
+    return "0";
+  }
+
+  return COUNT_FORMAT.format(Math.max(0, Math.round(value)));
+}
+
 /** "just now", "42s ago", "7m ago", "3h ago". */
 export function formatAge(ageMs: number): string {
   const seconds = Math.max(0, Math.floor(ageMs / 1000));

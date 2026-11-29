@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatAge,
   formatBytes,
+  formatCount,
   formatCountdown,
 } from "../../src/lib/shared/format";
 
@@ -33,6 +34,26 @@ describe("formatBytes", () => {
   it("falls back to zero for nonsense input", () => {
     expect(formatBytes(-1)).toBe("0 B");
     expect(formatBytes(Number.NaN)).toBe("0 B");
+  });
+});
+
+describe("formatCount", () => {
+  it.each([
+    [0, "0"],
+    [7, "7"],
+    [999, "999"],
+    [1_000, "1,000"],
+    [17_000, "17,000"],
+    [50_000, "50,000"],
+    [1_234_567, "1,234,567"],
+  ])("renders %d as %s", (value, expected) => {
+    expect(formatCount(value)).toBe(expected);
+  });
+
+  it("rounds and clamps nonsense input", () => {
+    expect(formatCount(12.4)).toBe("12");
+    expect(formatCount(-5)).toBe("0");
+    expect(formatCount(Number.NaN)).toBe("0");
   });
 });
 

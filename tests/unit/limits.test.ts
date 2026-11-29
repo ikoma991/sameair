@@ -17,6 +17,7 @@ const EXPECTED = {
   MAX_FILE_BYTES: 100 * 1024 * 1024, // 100 MiB per file
   MAX_FILES_PER_SPACE: 5, // active files per network
   MAX_TEXT_BYTES: 50 * 1024, // 50 KiB of UTF-8 per note
+  MAX_TEXT_CHARS: 50_000, // the same budget, said in characters
   MAX_TEXT_NOTES: 20, // active notes per network
   MAX_DEVICES_PER_SPACE: 50, // display-label rows, capped against id churn
   TEXT_TTL_MS: 60 * 60 * 1000, // 1 hour

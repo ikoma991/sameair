@@ -7,19 +7,18 @@ import { useState } from "react";
 import { api } from "../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/hooks/use-session";
-import { MAX_TEXT_BYTES } from "@/lib/constants";
+import { MAX_TEXT_BYTES, MAX_TEXT_CHARS } from "@/lib/constants";
 import { toErrorMessage } from "@/lib/shared/errors";
-import { formatBytes } from "@/lib/shared/format";
-
-const MAX_TEXT_KB = MAX_TEXT_BYTES / 1024;
+import { formatCount } from "@/lib/shared/format";
 
 /**
  * Note composer.
  *
- * The byte counter mirrors the server's rule exactly: `TextEncoder`, not
- * `String.length`. The button stays disabled over the limit, but the server
- * rejects independently — the counter is only there to avoid a pointless round
- * trip.
+ * The counter speaks in characters because that is the unit a person can see;
+ * bytes mean nothing to someone pasting a paragraph. The server still enforces
+ * UTF-8 bytes, so text full of emoji or non-Latin script can reach the ceiling
+ * before the counter reaches its total — the counter turns red and the hint
+ * says why, instead of letting Share fail on the server.
  */
 export function TextComposer() {
   const { status, token, identity, handleError } = useSession();
@@ -29,8 +28,13 @@ export function TextComposer() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  // Code points, not UTF-16 units: one emoji reads as one character, which is
+  // how a person counts them.
+  const characters = [...text].length;
   const bytes = new TextEncoder().encode(text).byteLength;
-  const overLimit = bytes > MAX_TEXT_BYTES;
+  const tooManyCharacters = characters > MAX_TEXT_CHARS;
+  const tooManyBytes = bytes > MAX_TEXT_BYTES;
+  const overLimit = tooManyCharacters || tooManyBytes;
   const canShare =
     status === "ready" &&
     token !== null &&
@@ -98,12 +102,17 @@ export function TextComposer() {
             id="note-count"
             className={overLimit ? "text-destructive font-medium" : undefined}
           >
-            {formatBytes(bytes)} / {MAX_TEXT_KB} KB
+            {formatCount(characters)} / {formatCount(MAX_TEXT_CHARS)} characters
           </span>
           <span aria-hidden className="hidden sm:inline">
             ·
           </span>
           <span className="hidden sm:inline">Expires after 1 hour</span>
+          {tooManyBytes && !tooManyCharacters ? (
+            <span className="text-destructive">
+              Some characters take extra room — shorten it a little.
+            </span>
+          ) : null}
         </p>
 
         <Button type="submit" size="sm" disabled={!canShare}>

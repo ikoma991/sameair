@@ -9,6 +9,17 @@
 export const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 MiB
 export const MAX_FILES_PER_SPACE = 5;
 export const MAX_TEXT_BYTES = 50 * 1024; // 50 KiB
+/**
+ * The text budget a person actually sees.
+ *
+ * The hard rule stays UTF-8 bytes, because the database bill follows bytes, not
+ * characters. This number is the friendly face of the same budget: plain
+ * English is one byte per character, so the two ceilings sit about 1,200
+ * characters apart — close enough that the counter never lies by much. Text
+ * made of emoji or non-Latin script reaches the byte ceiling first, and the
+ * composer says so instead of letting Share fail on the server.
+ */
+export const MAX_TEXT_CHARS = 50_000;
 export const MAX_TEXT_NOTES = 20;
 /**
  * How many devices one network keeps a row for.

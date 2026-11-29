@@ -1,12 +1,14 @@
 import { v } from "convex/values";
 
-// Relative path on purpose: the Convex bundler does not resolve the `@/` alias.
+// Relative paths on purpose: the Convex bundler does not resolve the `@/` alias.
+import { formatCount } from "../src/lib/shared/format";
 import { isValidDeviceId } from "../src/lib/shared/ids";
 
 import { mutation } from "./_generated/server";
 import { fail } from "./lib/errors";
 import {
   MAX_TEXT_BYTES,
+  MAX_TEXT_CHARS,
   MAX_TEXT_NOTES,
   RATE_LIMITS,
   TEXT_TTL_MS,
@@ -22,15 +24,13 @@ import { requireSpace } from "./lib/space";
  * — so other devices see it as soon as the write commits.
  */
 
-/** 50 KiB renders as "50 KB" in copy; keep the number derived, not repeated. */
-const MAX_TEXT_KIB = MAX_TEXT_BYTES / 1024;
-
 /**
  * Create a note in the caller's space.
  *
  * The size limit is enforced on **UTF-8 bytes**, not JavaScript string length:
  * 25,000 emoji are 25,000 code units but 100,000 bytes, and the database bill
- * follows the bytes.
+ * follows the bytes. The message names the character budget, because that is
+ * what the composer shows and what a person can measure.
  *
  * Expired notes are swept inside this transaction before the count is taken.
  * Without that, twenty abandoned notes would block the space for up to a
@@ -59,9 +59,9 @@ export const create = mutation({
     if (sizeBytes > MAX_TEXT_BYTES) {
       fail(
         "TOO_LARGE",
-        `Text notes are limited to ${MAX_TEXT_KIB} KB. This one is ${Math.ceil(
-          sizeBytes / 1024,
-        )} KB.`,
+        `This note is too long. Notes are limited to about ${formatCount(
+          MAX_TEXT_CHARS,
+        )} characters.`,
       );
     }
 

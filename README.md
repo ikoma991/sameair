@@ -13,7 +13,7 @@ Wi-Fi.
 ## Limits
 
 - 100 MB per file, 5 files at a time
-- About 50,000 characters per text note (50 KB), 20 notes at a time
+- 50,000 characters per text note, 20 notes at a time
 - Text notes and kept files expire after 1 hour
 
 ## Tech stack
