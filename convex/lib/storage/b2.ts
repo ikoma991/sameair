@@ -21,11 +21,20 @@ import type { ObjectStat, PresignedUpload, StorageAdapter } from "./types";
  * flexible-checksum header to `PutObject` by default, which a presigned URL
  * cannot satisfy — the browser would have to send a CRC it has no way to
  * compute. Forcing the old behaviour keeps the PUT signable by a plain XHR.
+ *
+ * `forcePathStyle` is not cosmetic: it keeps every presigned URL on the bare
+ * `B2_ENDPOINT` host, as `https://<endpoint>/<bucket>/<key>`. The S3 SDK
+ * otherwise defaults to virtual-hosted style, `https://<bucket>.<endpoint>/<key>`,
+ * which the browser blocks before the request is sent — the app's CSP
+ * `connect-src` allowlists exactly one storage origin, the configured endpoint,
+ * and a wildcard would have to be widened to cover a second host. One shape
+ * also means the PUT and the GET are always the same origin.
  */
 export function createB2Adapter(config: B2Config): StorageAdapter {
   const client = new S3Client({
     region: config.region,
     endpoint: config.endpoint,
+    forcePathStyle: true,
     credentials: {
       accessKeyId: config.keyId,
       secretAccessKey: config.applicationKey,
