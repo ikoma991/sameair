@@ -16,7 +16,6 @@ import { MAX_FILES_PER_SPACE, MAX_FILE_BYTES } from "@/lib/constants";
 import { formatBytes } from "@/lib/shared/format";
 
 import { FileCard } from "./file-card";
-import { SlotGrid } from "./slot-grid";
 import { StagingList } from "./staging-list";
 
 /**
@@ -115,8 +114,6 @@ export function FilesTab() {
           {files.length} of {MAX_FILES_PER_SPACE} slots used
         </p>
       </div>
-
-      <SlotGrid files={files} />
 
       <div
         onDragOver={(event) => {
