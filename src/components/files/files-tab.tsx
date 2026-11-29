@@ -22,9 +22,9 @@ import { StagingList } from "./staging-list";
  * The files board.
  *
  * Staging is local until Share is pressed, so a mistaken drop costs no
- * server-side slot. The dropzone refuses more work once all five slots are
- * taken: the server would reject the sixth reservation anyway, and finding out
- * beforehand is friendlier.
+ * server-side slot. A selection that does not fit the free slots is refused
+ * whole and explained, instead of quietly keeping the first few files: the
+ * person decides which files to keep, not the app.
  */
 export function FilesTab() {
   const { status, identity } = useSession();

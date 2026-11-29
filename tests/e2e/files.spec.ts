@@ -111,6 +111,19 @@ test.describe("direct files", () => {
     }));
 
     await stageFiles(device, files);
+
+    // A sixth pick is refused whole, not silently trimmed to five, and the
+    // message points at the queue rather than the board: nothing is shared yet.
+    await stageFiles(device, [
+      { name: "sixth.txt", mimeType: "text/plain", body: "one too many" },
+    ]);
+
+    await expect(
+      device.page.getByText(
+        "All 5 slots are filled by the files you already picked. Share or remove one first.",
+      ),
+    ).toBeVisible();
+
     await device.page.getByRole("button", { name: "Share 5 files" }).click();
 
     await expect(device.page.getByText("5 of 5 slots used")).toBeVisible({
@@ -139,6 +152,55 @@ test.describe("direct files", () => {
         "All 5 slots are taken. Delete a file to make room.",
       ),
     ).toBeVisible();
+
+    expectNoPageErrors(device);
+  });
+
+  test("a pick that does not fit the free slots stages nothing", async ({
+    browser,
+  }) => {
+    test.slow();
+
+    const device = await openDevice(browser, {
+      network: uniqueNetwork("overflow"),
+    });
+
+    const shared = Array.from({ length: 4 }, (_, index) => ({
+      name: `shared-${index + 1}.txt`,
+      mimeType: "text/plain",
+      body: `shared file ${index + 1}`,
+    }));
+
+    await stageFiles(device, shared);
+    await device.page.getByRole("button", { name: "Share 4 files" }).click();
+
+    await expect(device.page.getByText("4 of 5 slots used")).toBeVisible({
+      timeout: 90_000,
+    });
+
+    // The queue empties as each share lands; wait for that so the next pick is
+    // measured against four shared files, not four plus one still in flight.
+    await expect(
+      device.page.getByText("Files stay on this network"),
+    ).toHaveCount(0);
+
+    // One slot is free, so a two-file pick is refused whole: the person picks
+    // which file to keep, and the message names the real number of free slots.
+    await stageFiles(device, [
+      { name: "first.txt", mimeType: "text/plain", body: "one" },
+      { name: "second.txt", mimeType: "text/plain", body: "two" },
+    ]);
+
+    await expect(
+      device.page.getByText(
+        "You picked 2 files, but only 1 slot is free. Pick fewer files.",
+      ),
+    ).toBeVisible();
+
+    // Nothing was staged, so the queue and its Share button never appear.
+    await expect(
+      device.page.getByText("Files stay on this network"),
+    ).toHaveCount(0);
 
     expectNoPageErrors(device);
   });

@@ -7,14 +7,13 @@ import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { ensurePeer } from "@/lib/client/peer";
 import { registerShare, unregisterShare } from "@/lib/client/share";
+import { selectForStaging } from "@/lib/client/selection";
 import {
   UploadCanceledError,
   percentOf,
   uploadToStorage,
 } from "@/lib/client/upload";
-import { MAX_FILES_PER_SPACE, MAX_FILE_BYTES } from "@/lib/constants";
 import { parseAppError, toErrorMessage } from "@/lib/shared/errors";
-import { formatBytes } from "@/lib/shared/format";
 import { useSession } from "./use-session";
 
 /**
@@ -23,6 +22,10 @@ import { useSession } from "./use-session";
  * A file is staged locally first: nothing is reserved until Share is pressed,
  * so a mistaken drop costs nothing. Sharing then reserves a slot server-side,
  * which is where the five-file and 100 MB limits are actually enforced.
+ *
+ * A pick or drop is all or nothing: a selection that does not fit the free
+ * slots is refused whole, so the person chooses which files to keep rather than
+ * the app choosing the first few. See `lib/client/selection.ts`.
  *
  * Files are shared one at a time. A space holds five, so the queue is tiny and
  * a per-file error can be shown next to the file instead of failing the batch.
@@ -37,6 +40,14 @@ export type StagedFile = {
   file: File;
   /** Off by default: a direct share costs no storage and no upload time. */
   keepInCloud: boolean;
+  /**
+   * True once the server holds a reservation for this file.
+   *
+   * From that moment the board already counts it against the five slots, so the
+   * queue must stop counting it too. Without this, a slow cloud upload would
+   * occupy two slots: one for its pending row and one for its staging entry.
+   */
+  reserved: boolean;
   /** Why this file did not share, if it did not. */
   error?: string;
 };
@@ -80,64 +91,32 @@ export function useUpload(filesInUse: number): UseUpload {
   const abortRef = useRef<AbortController | null>(null);
   const cancelledRef = useRef(false);
 
-  const freeSlots = Math.max(0, MAX_FILES_PER_SPACE - filesInUse);
+  // Entries still waiting for a slot. A reserved entry is already on the board,
+  // so counting it here as well would make one file use two of the five slots.
+  const queued = staged.filter((entry) => !entry.reserved).length;
 
   const addFiles = useCallback(
     (files: File[]) => {
-      const room = Math.max(0, freeSlots - staged.length);
-      const accepted: StagedFile[] = [];
-      const problems: string[] = [];
-
-      let empty = 0;
-      let oversized = 0;
-      let overflow = 0;
-
-      for (const file of files) {
-        // A dropped directory arrives as a zero-byte entry; an empty file is
-        // rejected by the server too, so both are stopped here.
-        if (file.size === 0) {
-          empty += 1;
-          continue;
-        }
-
-        if (file.size > MAX_FILE_BYTES) {
-          oversized += 1;
-          continue;
-        }
-
-        if (accepted.length >= room) {
-          overflow += 1;
-          continue;
-        }
-
-        accepted.push({ key: newKey(), file, keepInCloud: false });
-      }
+      const { accepted, problems } = selectForStaging(files, {
+        filesInUse,
+        queued,
+      });
 
       if (accepted.length > 0) {
-        setStaged((current) => [...current, ...accepted]);
-      }
-
-      if (empty > 0) {
-        problems.push("Empty files and folders can't be shared.");
-      }
-
-      if (oversized > 0) {
-        problems.push(
-          `Files are limited to ${formatBytes(MAX_FILE_BYTES)} each.`,
-        );
-      }
-
-      if (overflow > 0) {
-        problems.push(
-          room === 0
-            ? `All ${MAX_FILES_PER_SPACE} slots are taken. Delete a file to make room.`
-            : `Only ${room} more ${room === 1 ? "file fits" : "files fit"} right now.`,
-        );
+        setStaged((current) => [
+          ...current,
+          ...accepted.map((file) => ({
+            key: newKey(),
+            file,
+            keepInCloud: false,
+            reserved: false,
+          })),
+        ]);
       }
 
       setNotice(problems.length > 0 ? problems.join(" ") : null);
     },
-    [freeSlots, staged.length],
+    [filesInUse, queued],
   );
 
   const removeStaged = useCallback((key: string) => {
@@ -226,6 +205,14 @@ export function useUpload(filesInUse: number): UseUpload {
 
         itemId = reservation.itemId;
 
+        // The reservation is on the board now, so this entry stops counting
+        // against the free slots; the board counts it from here on.
+        setStaged((current) =>
+          current.map((row) =>
+            row.key === entry.key ? { ...row, reserved: true } : row,
+          ),
+        );
+
         // The sender keeps the only copy of a direct file; registering it is
         // what makes the reservation real. Until `ready` lands, other devices
         // see the row with Download disabled.
@@ -303,7 +290,7 @@ export function useUpload(filesInUse: number): UseUpload {
           setStaged((current) =>
             current.map((row) =>
               row.key === entry.key
-                ? { ...row, error: "Upload canceled." }
+                ? { ...row, reserved: false, error: "Upload canceled." }
                 : row,
             ),
           );
@@ -347,7 +334,9 @@ export function useUpload(filesInUse: number): UseUpload {
 
         setStaged((current) =>
           current.map((row) =>
-            row.key === entry.key ? { ...row, error: message } : row,
+            row.key === entry.key
+              ? { ...row, reserved: false, error: message }
+              : row,
           ),
         );
       } finally {
