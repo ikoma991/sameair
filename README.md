@@ -1,10 +1,12 @@
 # SameAir
 
+Demo: [sameair.vercel.app](https://sameair.vercel.app)
+
 Share text and files between devices on the same network. No accounts, no
 install, no links or codes: open the site on two devices and they join the same
 space automatically.
 
-File bytes go directly between browsers over WebRTC while the sender's tab is
+Files go directly between browsers over WebRTC while the sender's tab is
 open. A file can optionally be kept in private cloud storage for one hour, so it
 survives the sender leaving. Text notes last one hour. Anyone on the network can
 delete anything — it is built for personal use on a trusted network, not public
