@@ -56,12 +56,6 @@ export function DownloadButton({
         {labelFor(phase, mine?.percent ?? 0)}
       </Button>
 
-      {phase === "direct" ? (
-        <span className="text-muted-foreground text-[11px] tabular-nums">
-          {mine?.percent ?? 0}%
-        </span>
-      ) : null}
-
       {phase === "error" && mine !== null && mine.message !== null ? (
         <p
           role="alert"
